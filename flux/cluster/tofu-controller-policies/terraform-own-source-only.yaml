@@ -25,6 +25,12 @@ spec:
     background:
       enabled: false
   matchConstraints:
+    # Opted-in namespaces only: everywhere else terraform-namespace-opt-in denies
+    # every Terraform object, and a ValidatingPolicy is its own webhook, so only
+    # one denial reaches the client. Scoping keeps that one the opt-in message.
+    namespaceSelector:
+      matchLabels:
+        dantofa.dev/terraform: enabled
     resourceRules:
       - apiGroups: [infra.contrib.fluxcd.io]
         apiVersions: [v1alpha2]
