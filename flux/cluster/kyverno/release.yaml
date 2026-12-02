@@ -51,6 +51,14 @@ spec:
       retries: 3
       remediateLastFailure: true
   values:
+    # The chart refuses to install or upgrade while legacy kyverno.io policies
+    # exist, but ours are only pruned by the policy layers, which dependsOn this
+    # one -- so a cluster upgrading from 1.18 would wait on itself. Acknowledging
+    # lets Kyverno upgrade first; the layers then replace the old policies, which
+    # 1.20 no longer runs, so enforcement pauses for that one reconcile. A legacy
+    # policy can't be added afterwards: 1.20 rejects creating one.
+    upgrade:
+      acknowledgeLegacyPoliciesNotEnforced: true
     admissionController:
       crdWatcher: true
       replicas: 2

@@ -81,6 +81,13 @@ spec:
               name: db-backup
             target:
               name: db-backup-credential
+              # Without a template ESO copies this ExternalSecret's labels onto
+              # the Secret, Kyverno's generate labels included, and Kyverno
+              # rejects them on anything it did not write itself
+              # (protect-generation-labels). Any template turns the copy off;
+              # with no data templates every fetched key still passes through.
+              template:
+                engineVersion: v2
             # An explicit key, never ESO's find/regex lookup: find needs `list`,
             # which cannot be name-restricted.
             dataFrom:
