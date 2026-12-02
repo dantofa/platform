@@ -1,6 +1,6 @@
 ---
-# Baseline Kyverno ClusterPolicies — a shared base stack applied after the kyverno
-# operator (dependsOn kyverno so the ClusterPolicy CRD exists, the same reason
+# Baseline Kyverno policies — a shared base stack applied after the kyverno
+# operator (dependsOn kyverno so the policies.kyverno.io CRDs exist, the same reason
 # cert-manager-config waits on cert-manager). Every policy is scoped to namespaces
 # labelled dantofa.dev/tenant, so restricted PSS + required resources + no-:latest are
 # enforced on app/tenant workloads without touching the platform's own (some

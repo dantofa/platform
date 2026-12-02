@@ -3,12 +3,11 @@
 # its own stack rather than with the governance baseline because of what it must
 # wait for.
 #
-# A generate rule's TARGET kind has to be resolvable when the policy is admitted:
-# Kyverno tolerates an unknown kind in a `match` block (it warns and stays Ready),
-# but it rejects a generate rule outright -- "failed to get GVR for kind
-# external-secrets.io/v1/ExternalSecret". On a fresh cluster the governance stack
-# lands long before ESO or the barman plugin, so the policy has to sit behind both
-# CRD owners instead.
+# A GeneratingPolicy is admitted with kinds Kyverno cannot resolve yet, but it is
+# not Ready -- it reports the RBAC it lacks on them -- and it cannot generate them.
+# On a fresh cluster the governance stack lands long before ESO or the barman
+# plugin, so the policy sits behind both CRD owners: by the time it exists, so do
+# the kinds it writes.
 #
 # Putting it here rather than adding those dependencies to kyverno-policies keeps
 # restricted Pod Security, required resources and no-:latest enforcing from the

@@ -8,12 +8,11 @@
 # `list` on Secrets, which takes no resourceNames, making the smallest possible
 # grant every Secret in every namespace.
 #
-# Verbs measured, not guessed -- Kyverno's policy validator refuses a generate rule
-# whose controllers lack them, and names them: get/list for the admission controller
-# (it validates the rule can act) and create/update/delete for the background
-# controller (it does the generating); watch keeps `synchronize` in step.
-# ConfigMap reads for the ObjectStore rule's context need nothing: both controllers
-# already have get/list on configmaps.
+# Verbs measured, not guessed -- Kyverno reports a policy whose controllers lack them
+# as not Ready, and names them: get/list/watch on the trigger and generated kinds,
+# create/update/delete for the background controller (it does the generating);
+# watch keeps `synchronize` in step. The ObjectStore's resource.Get of the contract
+# ConfigMap needs nothing: both controllers already have get/list on configmaps.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

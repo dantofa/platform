@@ -31,28 +31,43 @@
 # database on the cluster can reach every other prefix.
 #
 # generateExisting so a database that predates the policy is adopted, rather than
-# being the one that still needs manual wiring.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# being the one that still needs manual wiring. It only works if the background
+# controller started after the CNPG CRD was installed (as of 1.20 the adoption scan
+# still resolves kinds through a mapper crdWatcher does not refresh). That covers
+# the case it exists for: an upgrade restarts Kyverno on a cluster that already has
+# databases, while a fresh cluster has none to adopt. New databases are unaffected;
+# they are handled on admission.
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
 metadata:
   name: cnpg-provide-backup-destination
 spec:
-  background: true
-  generateExisting: true
-  rules:
-    - name: request-db-backup-credential
-      match:
-        any:
-          - resources:
-              kinds:
-                - postgresql.cnpg.io/v1/Cluster
-      generate:
-        apiVersion: external-secrets.io/v1
-        kind: ExternalSecret
-        name: db-backup-credential
-        namespace: "{{request.object.metadata.namespace}}"
-        synchronize: true
-        data:
+  evaluation:
+    synchronize:
+      enabled: true
+    generateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusters]
+  variables:
+    - name: ns
+      expression: object.metadata.namespace
+    - name: dbTarget
+      expression: resource.Get("v1", "configmaps", "cnpg-system", "db-backup-target").data
+  generate:
+    # 1. The credential request.
+    - template:
+        interpolate: cel
+        value: |
+          apiVersion: external-secrets.io/v1
+          kind: ExternalSecret
+          metadata:
+            name: db-backup-credential
+            namespace: (( variables.ns ))
           spec:
             # Short on purpose. dctl rotates by storing the new key and only then
             # revoking the old one, so between those two moments every copy of the
@@ -71,28 +86,19 @@ spec:
             dataFrom:
               - extract:
                   key: db-backup-credential
-    - name: generate-object-store
-      match:
-        any:
-          - resources:
-              kinds:
-                - postgresql.cnpg.io/v1/Cluster
-      context:
-        - name: dbTarget
-          configMap:
-            name: db-backup-target
-            namespace: cnpg-system
-      generate:
-        apiVersion: barmancloud.cnpg.io/v1
-        kind: ObjectStore
-        name: db-backup
-        namespace: "{{request.object.metadata.namespace}}"
-        synchronize: true
-        data:
+    # 2. The ObjectStore, from the contract ConfigMap.
+    - template:
+        interpolate: cel
+        value: |
+          apiVersion: barmancloud.cnpg.io/v1
+          kind: ObjectStore
+          metadata:
+            name: db-backup
+            namespace: (( variables.ns ))
           spec:
             configuration:
-              destinationPath: "s3://{{dbTarget.data.bucket}}/{{request.object.metadata.namespace}}"
-              endpointURL: "{{dbTarget.data.endpoint}}"
+              destinationPath: s3://(( variables.dbTarget.bucket ))/(( variables.ns ))
+              endpointURL: (( variables.dbTarget.endpoint ))
               s3Credentials:
                 accessKeyId:
                   name: db-backup-credential

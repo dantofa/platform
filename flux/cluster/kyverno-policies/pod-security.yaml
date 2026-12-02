@@ -2,29 +2,47 @@
 # Enforce the Kubernetes restricted Pod Security Standard on tenant workloads.
 # Scoped to namespaces labelled dantofa.dev/tenant, so the platform's own components
 # (some need host access, e.g. node-exporter / alloy-logs) are untouched — a tenant
-# opts in via that label and restricted PSS is then enforced on its Pods. Uses
-# Kyverno's built-in podSecurity subrule (tracks the upstream profile) rather than
-# hand-rolled checks. Enforce is safe: nothing carries the label yet, so no existing
-# workload is affected until an app deliberately onboards.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# opts in via that label and restricted PSS is then enforced on its Pods.
+#
+# Kyverno's own kyverno-policies chart, one ValidatingPolicy per PSS control. Kyverno
+# 1.20 dropped the podSecurity shortcut along with ClusterPolicy; the chart is its
+# replacement and tracks the upstream profile through chart bumps, so we don't
+# freeze a hand-copied set of CEL checks. Its policies autogen for the pod
+# controllers, so a non-compliant Deployment is rejected itself.
+#
+# Scoped by a matchCondition on the namespace's labels, the chart's one hook for
+# narrowing every policy at once (its "exclude" settings pass custom conditions
+# through). Enforcing via native Pod Security Admission instead would need Kyverno to
+# stamp PSA labels onto namespaces, which reaches existing tenant namespaces only
+# when something next updates them.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
 metadata:
-  name: tenant-restricted-pss
+  name: kyverno-pss
+  namespace: kyverno-system
 spec:
-  background: true
-  rules:
-    - name: restricted
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              namespaceSelector:
-                matchExpressions:
-                  - key: dantofa.dev/tenant
-                    operator: Exists
-      validate:
-        failureAction: Enforce
-        podSecurity:
-          level: restricted
-          version: latest
+  interval: 10m
+  chart:
+    spec:
+      chart: kyverno-policies
+      version: "3.10.0"
+      sourceRef:
+        kind: HelmRepository
+        name: kyverno
+        namespace: kyverno-system
+      interval: 10m
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+      remediateLastFailure: true
+  values:
+    podSecurityStandard: restricted
+    validationFailureAction: Enforce
+    vpolExclude:
+      matchConditions:
+        - name: tenant-namespace
+          expression: >-
+            'dantofa.dev/tenant' in namespaceObject.metadata.?labels.orValue({})

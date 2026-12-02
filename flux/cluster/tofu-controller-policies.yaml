@@ -2,7 +2,7 @@
 # Who may run Terraform, and as whom (issue #107). Separate from kyverno-policies
 # because these policies match the Terraform kind, whose CRD the tofu-controller
 # stack installs: dependsOn tofu-controller (wait: true, so the CRD is established)
-# and kyverno (the ClusterPolicy CRD and webhooks). Static manifests, no
+# and kyverno (the policy CRDs and webhooks). Static manifests, no
 # substitution.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

@@ -998,7 +998,8 @@ cluster-debug:
       >"$out/logs_kyverno-system_${c}.txt" 2>&1 || true
   done
   kubectl get updaterequests.kyverno.io -A -o yaml >"$out/kyverno-updaterequests.yaml" 2>&1 || true
-  kubectl get clusterpolicies.kyverno.io -o wide >"$out/kyverno-policies.txt" 2>&1 || true
+  kubectl get validatingpolicies,mutatingpolicies,generatingpolicies -o wide \
+    >"$out/kyverno-policies.txt" 2>&1 || true
   # Ingress + DNS path: the Ingress status carries the LoadBalancer address
   # external-dns reads, and external-dns' own log says whether it found the zone
   # and created/updated the record (a Running pod, so not covered by the loop

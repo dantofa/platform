@@ -651,7 +651,7 @@ database, however green the Velero backups look.
 
 The exclusion is by object, not by volume name, so it covers volumes you add later —
 `walStorage`, `tablespaces:` (`tbs-<name>`) and anything a future CNPG version mounts. It
-uses Kyverno's add-if-absent anchor, so setting `velero.io/exclude-from-backup: "false"`
+only adds the label when it is absent, so setting `velero.io/exclude-from-backup: "false"`
 yourself (on the `Cluster`, or via its `inheritedMetadata`) still wins — at which point the
 two failure modes above are yours to manage.
 

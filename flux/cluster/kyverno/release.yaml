@@ -9,7 +9,7 @@
 #
 #   - admission: the policy's dry-run failed GVR resolution of the ExternalSecret
 #     target for minutes after eso had installed the CRD, until the 15m poll.
-#   - background (the controller that actually runs generate rules): the barman
+#   - background (the controller that actually runs generating policies): the barman
 #     plugin installs the ObjectStore CRD after Kyverno starts, and a 1.18
 #     background controller's REST mapper is built once and never refreshed. When
 #     it had started before the CRD existed (startup order, so intermittent) it
