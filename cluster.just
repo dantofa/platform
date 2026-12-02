@@ -27,6 +27,8 @@
 #                     with --edge-cert=false
 #   KUBECONFIG        kubeconfig path (default: ./.kubeconfig)
 #   LOCAL_CA_FILE     where `cluster local ca` writes the trust anchor (default: ./.local.pem)
+#   CA_TIMEOUT        how long `cluster local ca` waits for the CA to be minted:
+#                     whole seconds or minutes, e.g. 90s or 15m (default: 15m)
 #   TRIVYIGNORE_BASE  mandatory accepted-CVE file (default: ./.trivyignore-cluster)
 #   TRIVYIGNORE_LOCAL optional extra accepted-CVE file (default: ./.trivyignore-cluster)
 #   DB_DRILL_NS       throwaway namespace for `cluster verify db-backup`
@@ -39,16 +41,16 @@
 # Dispatchers: `just cluster <area> <action>` -> `just cluster-<area>-<action>`,
 # extending the platform's existing `local {{action}}` / `github {{action}}` pattern.
 cluster area *args:
-  just cluster-{{area}} {{args}}
+  {{quote(just_executable())}} --justfile {{quote(justfile())}} cluster-{{area}} {{args}}
 
 cluster-verify action *args:
-  just cluster-verify-{{action}} {{args}}
+  {{quote(just_executable())}} --justfile {{quote(justfile())}} cluster-verify-{{action}} {{args}}
 
 cluster-local action *args:
-  just cluster-local-{{action}} {{args}}
+  {{quote(just_executable())}} --justfile {{quote(justfile())}} cluster-local-{{action}} {{args}}
 
 cluster-doks action *args:
-  just cluster-doks-{{action}} {{args}}
+  {{quote(just_executable())}} --justfile {{quote(justfile())}} cluster-doks-{{action}} {{args}}
 
 # Generic cluster health gate, independent of how the cluster was provisioned:
 # every node Ready, then the whole GitOps tree reconciled. This is the part of a
@@ -659,16 +661,17 @@ cluster-verify-image-scan:
 
 # Create the kind cluster (1 control-plane + 2 workers), then bootstrap the platform
 # onto it. dctl writes the cluster's credentials to ${KUBECONFIG:-.kubeconfig} (never
-# ~/.kube/config) and `cluster local delete` removes that file again. `*args` pass through to bootstrap (e.g. --grafana-cloud). Uses $DCTL (default:
+# ~/.kube/config) and `cluster local delete` removes that file again. Bootstrap runs
+# as a subsequent dependency, so only once create has succeeded; `*args` pass
+# through to it (e.g. --grafana-cloud), not to create. Uses $DCTL (default:
 # `nix run github:dantofa/platform#default --`; the platform overrides it to
 # `go run ./cmd/dctl`).
-cluster-local-create *args:
+cluster-local-create *args: && (cluster-local-bootstrap args)
   #!/usr/bin/env bash
   set -euo pipefail
   # shellcheck disable=SC2206
   dctl=(${DCTL:-nix run github:dantofa/platform#default --})
   "${dctl[@]}" local cluster create --control-planes 1 --workers 2
-  just cluster-local-bootstrap {{args}}
 
 # Bootstrap the platform (Flux + ingress + the shared stacks) onto an already-created
 # cluster — split from create so you can (re-)bootstrap without recreating, e.g. to
@@ -688,7 +691,12 @@ cluster-local-bootstrap *args:
 # Generic health verification of the running cluster: kubeconfig fetched, all
 # nodes Ready, the whole GitOps tree reconciled, then the platform-infra checks
 # (Velero backup + the image-security gate). App-level verification is the
-# consumer's own compose recipe.
+# consumer's own compose recipe. The gates run as nested `just` calls rather than
+# dependencies so they inherit the forced KUBECONFIG; like the dispatchers, they
+# re-enter this `just` binary and justfile, handed in via [env] so the body stays
+# free of interpolations and is still shellchecked.
+[env('CLUSTER_JUST', just_executable())]
+[env('CLUSTER_JUSTFILE', justfile())]
 cluster-local-verify:
   #!/usr/bin/env bash
   set -euo pipefail
@@ -700,9 +708,10 @@ cluster-local-verify:
   "${dctl[@]}" local cluster connect
   # Everything past `connect` is cluster-type-agnostic -- same gates as any other
   # cluster type runs.
-  just cluster-verify-health
-  just cluster-verify-backup
-  just cluster-verify-image-scan
+  just=("$CLUSTER_JUST" --justfile "$CLUSTER_JUSTFILE")
+  "${just[@]}" cluster-verify-health
+  "${just[@]}" cluster-verify-backup
+  "${just[@]}" cluster-verify-image-scan
 
 # Delete the cluster via the graceful teardown (drains DNS records, stops the
 # ingress controller, reaps any tunnel). Uses $DCTL.
@@ -732,22 +741,42 @@ cluster-local-test: cluster-local-create cluster-local-verify && cluster-local-d
 # This is what replaces per-tool skip-verify flags: one anchor, understood by every
 # OpenSSL/Go/Python/Node HTTP stack via the standard CA-bundle env vars. Re-run it
 # after recreating the cluster -- the CA is minted per cluster, so a fresh cluster
-# means a fresh anchor. Config: ${KUBECONFIG:-.kubeconfig}, ${LOCAL_CA_FILE:-.local.pem}.
+# means a fresh anchor. Config: ${KUBECONFIG:-.kubeconfig}, ${LOCAL_CA_FILE:-.local.pem},
+# ${CA_TIMEOUT:-15m}.
 cluster-local-ca:
   #!/usr/bin/env bash
   set -euo pipefail
   export KUBECONFIG="${KUBECONFIG:-.kubeconfig}"
   out="${LOCAL_CA_FILE:-.local.pem}"
-  # The CA Certificate is minted asynchronously after the cluster reconciles, so
-  # give it a moment on a freshly-bootstrapped cluster rather than failing hard.
-  for _ in $(seq 1 30); do
-    if kubectl -n cert-manager get secret local-ca >/dev/null 2>&1; then break; fi
-    sleep 2
-  done
-  if ! kubectl -n cert-manager get secret local-ca >/dev/null 2>&1; then
-    echo "no local-ca secret in the cert-manager namespace -- is the cluster bootstrapped?" >&2
+  # Same duration shape as kubectl's --timeout (and what downstreams already set
+  # CA_TIMEOUT to), limited to the units a shared seconds budget needs.
+  ca_timeout="${CA_TIMEOUT:-15m}"
+  if [[ ! "$ca_timeout" =~ ^([0-9]+)([sm])$ ]]; then
+    echo "CA_TIMEOUT must be whole seconds or minutes (e.g. 90s, 15m), got '$ca_timeout'" >&2
     exit 1
   fi
+  budget=$((10#${BASH_REMATCH[1]}))
+  [ "${BASH_REMATCH[2]}" = s ] || budget=$((budget * 60))
+  # The CA Certificate is minted asynchronously once Flux has reconciled
+  # cert-manager -- several minutes after bootstrap returns -- so wait for it
+  # rather than failing hard. Wait for the CRD first: `kubectl wait certificate/...`
+  # errors out at once (rather than waiting) while the resource type is still
+  # unknown. All four waits share one ${CA_TIMEOUT} budget, so the worst case is
+  # that, not a multiple of it.
+  deadline=$((SECONDS + budget))
+  wait_for() {
+    local left=$((deadline - SECONDS))
+    [ "$left" -gt 0 ] || left=1
+    kubectl wait "$@" --timeout="${left}s" >/dev/null
+  }
+  if ! { wait_for --for=create crd/certificates.cert-manager.io \
+      && wait_for --for=condition=Established crd/certificates.cert-manager.io \
+      && wait_for -n cert-manager --for=create certificate/local-ca \
+      && wait_for -n cert-manager --for=condition=Ready certificate/local-ca; }; then
+    echo "local-ca Certificate not Ready within ${ca_timeout} -- is ${KUBECONFIG} a bootstrapped kind cluster?" >&2
+    exit 1
+  fi
+  # Ready means cert-manager has written the local-ca Secret.
   kubectl -n cert-manager get secret local-ca -o jsonpath='{.data.tls\.crt}' | base64 -d > "$out"
   if [ ! -s "$out" ]; then
     echo "local-ca secret held no certificate" >&2
