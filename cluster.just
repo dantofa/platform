@@ -988,6 +988,17 @@ cluster-debug:
     kubectl -n flux-system logs "deploy/$c" --tail=300 \
       >"$out/logs_flux-system_${c}.txt" 2>&1 || true
   done
+  # Kyverno generates objects platform features rely on (e.g. a CNPG database's
+  # backup destination) in its background controller, which records why it could
+  # not in its log and in the UpdateRequest it worked from -- a missing generated
+  # object otherwise shows up only as a downstream timeout. The admission
+  # controller's log covers policies rejecting or mutating a request.
+  for c in background-controller admission-controller; do
+    kubectl -n kyverno-system logs "deploy/kyverno-$c" --all-containers --tail=600 \
+      >"$out/logs_kyverno-system_${c}.txt" 2>&1 || true
+  done
+  kubectl get updaterequests.kyverno.io -A -o yaml >"$out/kyverno-updaterequests.yaml" 2>&1 || true
+  kubectl get clusterpolicies.kyverno.io -o wide >"$out/kyverno-policies.txt" 2>&1 || true
   # Ingress + DNS path: the Ingress status carries the LoadBalancer address
   # external-dns reads, and external-dns' own log says whether it found the zone
   # and created/updated the record (a Running pod, so not covered by the loop
