@@ -25,6 +25,13 @@
       matchManagers: ["flux", "custom.regex"],
       schedule: ["before 6am every day"],
     },
+    // kyverno-policies is released in lockstep with kyverno and renders its
+    // policies for that Kyverno version, so bump the two charts in one PR.
+    {
+      matchManagers: ["flux"],
+      matchPackageNames: ["kyverno", "kyverno-policies"],
+      groupName: "kyverno",
+    },
   ],
   // Flux GitOps manifests: HelmRelease chart versions (resolved via the linked
   // HelmRepository) and container images inside HelmRelease values (the Velero

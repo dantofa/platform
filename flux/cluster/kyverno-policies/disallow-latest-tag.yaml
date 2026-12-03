@@ -1,45 +1,34 @@
 ---
 # Require an explicit, immutable image reference on tenant workloads: a tag must be
-# present and it must not be ':latest' (digest refs @sha256:... pass both rules).
-# Scoped to dantofa.dev/tenant namespaces.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# present and it must not be ':latest' (digest refs @sha256:... pass both checks).
+# Scoped to dantofa.dev/tenant namespaces; autogen as in require-resources.yaml.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: tenant-disallow-latest-tag
 spec:
-  background: true
-  rules:
-    - name: require-image-tag
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              namespaceSelector:
-                matchExpressions:
-                  - key: dantofa.dev/tenant
-                    operator: Exists
-      validate:
-        failureAction: Enforce
-        message: "An explicit image tag or digest is required."
-        pattern:
-          spec:
-            containers:
-              - image: "*:*"
-    - name: disallow-latest-tag
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              namespaceSelector:
-                matchExpressions:
-                  - key: dantofa.dev/tenant
-                    operator: Exists
-      validate:
-        failureAction: Enforce
-        message: "Using a mutable ':latest' image tag is not allowed."
-        pattern:
-          spec:
-            containers:
-              - image: "!*:latest"
+  validationActions:
+    - Deny
+  autogen:
+    podControllers:
+      controllers:
+        - deployments
+        - statefulsets
+        - daemonsets
+        - jobs
+        - cronjobs
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: dantofa.dev/tenant
+          operator: Exists
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  validations:
+    - message: "An explicit image tag or digest is required."
+      expression: "object.spec.containers.all(c, c.image.contains(':'))"
+    - message: "Using a mutable ':latest' image tag is not allowed."
+      expression: "object.spec.containers.all(c, !c.image.endsWith(':latest'))"

@@ -9,7 +9,7 @@
 # Secret in every namespace; `bind` on that one role name is the narrow grant.
 #
 # Verbs follow kyverno-cnpg-backup-rbac.yaml: get/list for the admission
-# controller (it validates a generate rule can act), create/update/delete for the
+# controller (it validates the generating policy can act), create/update/delete for the
 # background controller (it generates), watch for `synchronize`. The reports
 # controller reads the Terraform kind the validate policies match.
 apiVersion: rbac.authorization.k8s.io/v1

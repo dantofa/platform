@@ -13,48 +13,51 @@
 # A guardrail against referencing the wrong source, not a boundary against a
 # hostile downstream: downstream manifests are applied by Flux, which can write
 # flux-system itself.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: terraform-own-source-only
 spec:
-  # request.namespace and the namespace lookup are admission-time only.
-  background: false
-  rules:
-    - name: own-tenant-source
-      match:
-        any:
-          - resources:
-              kinds:
-                - infra.contrib.fluxcd.io/v1alpha2/Terraform
-              operations: ["CREATE", "UPDATE"]
-      preconditions:
-        all:
-          # Same-namespace references are always fine.
-          - key: "{{ request.object.spec.sourceRef.namespace || request.namespace }}"
-            operator: NotEquals
-            value: "{{ request.namespace }}"
-      context:
-        - name: tenant
-          apiCall:
-            urlPath: "/api/v1/namespaces/{{ request.namespace }}"
-            jmesPath: "metadata.labels.\"dantofa.dev/tenant\" || ''"
-      validate:
-        failureAction: Enforce
-        message: >-
-          A Terraform object may only reference a source in its own namespace, or
-          the flux-system source named after its namespace's dantofa.dev/tenant
-          label ('{{ tenant }}'). {{request.namespace}}/{{request.object.metadata.name}}
-          references {{request.object.spec.sourceRef.namespace}}/{{request.object.spec.sourceRef.name}}.
-        deny:
-          conditions:
-            any:
-              - key: "{{ request.object.spec.sourceRef.namespace }}"
-                operator: NotEquals
-                value: flux-system
-              - key: "{{ tenant }}"
-                operator: Equals
-                value: ""
-              - key: "{{ request.object.spec.sourceRef.name }}"
-                operator: NotEquals
-                value: "{{ tenant }}"
+  validationActions:
+    - Deny
+  # request.namespace and namespaceObject are admission-time only.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    # Opted-in namespaces only: everywhere else terraform-namespace-opt-in denies
+    # every Terraform object, and a ValidatingPolicy is its own webhook, so only
+    # one denial reaches the client. Scoping keeps that one the opt-in message.
+    namespaceSelector:
+      matchLabels:
+        dantofa.dev/terraform: enabled
+    resourceRules:
+      - apiGroups: [infra.contrib.fluxcd.io]
+        apiVersions: [v1alpha2]
+        operations: [CREATE, UPDATE]
+        resources: [terraforms]
+  matchConditions:
+    # Same-namespace references are always fine.
+    - name: cross-namespace-source
+      expression: >-
+        object.spec.sourceRef.?namespace.orValue(request.namespace) != request.namespace
+  variables:
+    - name: tenant
+      expression: >-
+        namespaceObject.metadata.?labels[?'dantofa.dev/tenant'].orValue('')
+    - name: sourceNamespace
+      expression: "object.spec.sourceRef.?namespace.orValue('')"
+  validations:
+    - expression: >-
+        variables.sourceNamespace == 'flux-system' &&
+        variables.tenant != '' &&
+        object.spec.sourceRef.name == variables.tenant
+      message: >-
+        A Terraform object may only reference a source in its own namespace, or
+        the flux-system source named after its namespace's dantofa.dev/tenant label.
+      messageExpression: >-
+        "A Terraform object may only reference a source in its own namespace, or
+        the flux-system source named after its namespace's dantofa.dev/tenant
+        label ('" + variables.tenant + "'). " + request.namespace + "/" +
+        object.metadata.name + " references " + variables.sourceNamespace + "/" +
+        object.spec.sourceRef.name + "."

@@ -4,32 +4,41 @@
 # surprises; the tenant LimitRange still supplies defaults.) Scoped to
 # dantofa.dev/tenant namespaces; the tenant-namespace LimitRange provides defaults so
 # most workloads satisfy this without explicit values.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# autogen extends the check to the pod controllers, so a non-compliant Deployment is
+# rejected itself rather than accepted and left unable to create its Pods. (The
+# legacy ClusterPolicy did this by default; a ValidatingPolicy has to ask.)
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: tenant-require-resources
 spec:
-  background: true
-  rules:
-    - name: require-requests-and-limits
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              namespaceSelector:
-                matchExpressions:
-                  - key: dantofa.dev/tenant
-                    operator: Exists
-      validate:
-        failureAction: Enforce
-        message: "Every container must set cpu+memory requests and a memory limit."
-        pattern:
-          spec:
-            containers:
-              - resources:
-                  requests:
-                    cpu: "?*"
-                    memory: "?*"
-                  limits:
-                    memory: "?*"
+  validationActions:
+    - Deny
+  autogen:
+    podControllers:
+      controllers:
+        - deployments
+        - statefulsets
+        - daemonsets
+        - jobs
+        - cronjobs
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: dantofa.dev/tenant
+          operator: Exists
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  validations:
+    - message: "Every container must set cpu+memory requests and a memory limit."
+      # Presence, not a type: a quantity may arrive as a string ("100m") or a
+      # number (1).
+      expression: >-
+        object.spec.containers.all(c,
+          'cpu' in c.?resources.?requests.orValue({}) &&
+          'memory' in c.?resources.?requests.orValue({}) &&
+          'memory' in c.?resources.?limits.orValue({}))

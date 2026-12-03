@@ -13,46 +13,43 @@
 # synchronize: removing the label (or the namespace) removes the identity, and
 # hand edits are reverted. generateExisting adopts namespaces labelled before the
 # policy existed.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
 metadata:
   name: terraform-runner-identity
 spec:
-  background: true
-  generateExisting: true
-  rules:
-    - name: runner-service-account
-      match:
-        any:
-          - resources:
-              kinds:
-                - Namespace
-              selector:
-                matchLabels:
-                  dantofa.dev/terraform: enabled
-      generate:
-        apiVersion: v1
-        kind: ServiceAccount
-        name: tf-runner
-        namespace: "{{ request.object.metadata.name }}"
-        synchronize: true
-        data: {}
-    - name: runner-role-binding
-      match:
-        any:
-          - resources:
-              kinds:
-                - Namespace
-              selector:
-                matchLabels:
-                  dantofa.dev/terraform: enabled
-      generate:
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: RoleBinding
-        name: tf-runner-rolebinding
-        namespace: "{{ request.object.metadata.name }}"
-        synchronize: true
-        data:
+  evaluation:
+    synchronize:
+      enabled: true
+    generateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+  # A condition rather than an objectSelector: the selector would only see the
+  # namespace after an update, so removing the label would never reach the policy
+  # and the identity would outlive the opt-in.
+  matchConditions:
+    - name: opted-in
+      expression: "object.metadata.?labels[?'dantofa.dev/terraform'].orValue('') == 'enabled'"
+  generate:
+    - template:
+        interpolate: cel
+        value: |
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: tf-runner
+            namespace: (( object.metadata.name ))
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: tf-runner-rolebinding
+            namespace: (( object.metadata.name ))
           roleRef:
             apiGroup: rbac.authorization.k8s.io
             kind: ClusterRole
@@ -60,4 +57,4 @@ spec:
           subjects:
             - kind: ServiceAccount
               name: tf-runner
-              namespace: "{{ request.object.metadata.name }}"
+              namespace: (( object.metadata.name ))

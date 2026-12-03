@@ -37,47 +37,50 @@
 # credentials Secret carries that label too, and it is exactly what a restore should
 # bring back.
 #
-# The `+()` anchor adds the label only when absent, so a downstream that deliberately
-# sets its own value keeps it. Unlike the tenant-scoped policies alongside it, this one
-# is not namespace-scoped: a CNPG instance is the same hazard wherever it runs. The
-# `Cluster` rule names a CRD this stack itself installs — on a fresh bootstrap Kyverno
-# may see the policy first and log "unable to convert GVK to GVR"; the policy still
-# reports Ready and Kyverno rebuilds its webhooks once the CRD appears.
+# The label is added only when absent (the matchCondition), so a downstream that
+# deliberately sets its own value keeps it. Unlike the tenant-scoped policies alongside
+# it, this one is not namespace-scoped: a CNPG instance is the same hazard wherever it
+# runs. The `Cluster` resource rule names a CRD this stack itself installs, so on a
+# fresh bootstrap Kyverno may see the policy first; it registers the webhook once the
+# CRD appears.
 #
-# background is off: these are mutate-on-admission rules with no `mutateExisting`
-# targets, so background processing would do nothing. The reports-controller still
-# wants read access to the matched `Cluster` kind — see kyverno-cnpg-rbac.yaml.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Admission only: there is no mutateExisting, so background processing would do
+# nothing. The reports-controller still wants read access to the matched `Cluster`
+# kind — see kyverno-cnpg-rbac.yaml.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: cnpg-exclude-from-velero-backup
 spec:
-  background: false
-  rules:
-    - name: exclude-instance-pods-and-pvcs
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-                - PersistentVolumeClaim
-              selector:
-                matchExpressions:
-                  - key: cnpg.io/cluster
-                    operator: Exists
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            labels:
-              +(velero.io/exclude-from-backup): "true"
-    - name: exclude-cluster-cr
-      match:
-        any:
-          - resources:
-              kinds:
-                - postgresql.cnpg.io/v1/Cluster
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            labels:
-              +(velero.io/exclude-from-backup): "true"
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      # Instance pods and PVCs carry the cnpg.io/cluster label (filtered below); the
+      # Cluster CR is matched by kind.
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, persistentvolumeclaims]
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusters]
+  matchConditions:
+    - name: cnpg-owned
+      expression: >-
+        request.resource.resource == 'clusters' ||
+        'cnpg.io/cluster' in object.metadata.?labels.orValue({})
+    - name: label-absent
+      expression: >-
+        !('velero.io/exclude-from-backup' in object.metadata.?labels.orValue({}))
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              labels: {"velero.io/exclude-from-backup": "true"}
+            }
+          }

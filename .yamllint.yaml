@@ -8,6 +8,8 @@ ignore: |
   # dev-shell's KUBECONFIG target, and the `just build` binary output.
   .kubeconfig
   dist/
+  # Claude Code's plugin marketplace checkouts: third-party, gitignored YAML.
+  .claude/plugins/
 
 rules:
   # Allow longer lines; CI/config YAML often has long action refs and URLs.

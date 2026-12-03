@@ -1,14 +1,28 @@
 ---
-# global.crdWatcher: without it, the admission controller's discovery cache --
-# what a generate rule's TARGET kind is validated against -- only refreshes on a
-# poll hardcoded to 15m (not configurable without this flag). dependsOn only
-# orders the apply; it can't make Kyverno notice a CRD a dependency just
-# installed any faster than that poll. cnpg-backup-destination hit exactly this
-# on a fresh cluster: eso finished, the ExternalSecret CRD existed, and the
-# policy's dry-run still failed GVR resolution for several minutes because the
-# admission controller's cache hadn't polled since. crdWatcher switches it to an
-# informer that invalidates the cache on CRD add/update/delete, so a rule can
-# target a CRD its own dependsOn just installed.
+# crdWatcher, on BOTH controllers that resolve kinds: without it a Kyverno
+# controller only learns about a CRD installed after it started on a slow poll
+# (or, for the background controller before 1.20, never -- kyverno#17374). dependsOn
+# only orders the apply; it can't make Kyverno notice a CRD a dependency just
+# installed. crdWatcher switches each controller to an informer that invalidates
+# its cache on CRD add/update/delete, so a rule can target a CRD its own dependsOn
+# just installed. cnpg-backup-destination hit both halves:
+#
+#   - admission: the policy's dry-run failed GVR resolution of the ExternalSecret
+#     target for minutes after eso had installed the CRD, until the 15m poll.
+#   - background (the controller that actually runs generating policies): the barman
+#     plugin installs the ObjectStore CRD after Kyverno starts, and a 1.18
+#     background controller's REST mapper is built once and never refreshed. When
+#     it had started before the CRD existed (startup order, so intermittent) it
+#     built a malformed request for the ObjectStore and the cnpg PITR drill's
+#     database never got a backup destination. 1.20 (chart 3.10) is the first
+#     release with a refreshable mapper and the flag; the 1.19 backport was never
+#     merged.
+#
+# Set per component, not via global.crdWatcher: since 3.10 the background
+# controller's template uses its own key whenever it is present, and the chart's
+# values.yaml ships it as an explicit `false`, so a global `true` never reaches it.
+# The admission template still falls back to global; setting both explicitly keeps
+# them from depending on that difference.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -19,7 +33,7 @@ spec:
   chart:
     spec:
       chart: kyverno
-      version: "3.8.2"
+      version: "3.10.0"
       sourceRef:
         kind: HelmRepository
         name: kyverno
@@ -37,9 +51,16 @@ spec:
       retries: 3
       remediateLastFailure: true
   values:
-    global:
-      crdWatcher: true
+    # The chart refuses to install or upgrade while legacy kyverno.io policies
+    # exist, but ours are only pruned by the policy layers, which dependsOn this
+    # one -- so a cluster upgrading from 1.18 would wait on itself. Acknowledging
+    # lets Kyverno upgrade first; the layers then replace the old policies, which
+    # 1.20 no longer runs, so enforcement pauses for that one reconcile. A legacy
+    # policy can't be added afterwards: 1.20 rejects creating one.
+    upgrade:
+      acknowledgeLegacyPoliciesNotEnforced: true
     admissionController:
+      crdWatcher: true
       replicas: 2
       resources:
         requests:
@@ -49,6 +70,7 @@ spec:
           cpu: 500m
           memory: 384Mi
     backgroundController:
+      crdWatcher: true
       resources:
         requests:
           cpu: 50m

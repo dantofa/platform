@@ -8,30 +8,35 @@
 # NotIn also matches namespaces without the label at all (label-selector
 # semantics), which is the point. CREATE/UPDATE only, so an object in a namespace
 # that later loses the label can still be deleted (and destroyed).
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: terraform-namespace-opt-in
 spec:
-  background: false
-  rules:
-    - name: require-opt-in-label
-      match:
-        any:
-          - resources:
-              kinds:
-                - infra.contrib.fluxcd.io/v1alpha2/Terraform
-              operations: ["CREATE", "UPDATE"]
-              namespaceSelector:
-                matchExpressions:
-                  - key: dantofa.dev/terraform
-                    operator: NotIn
-                    values: ["enabled"]
-      validate:
-        failureAction: Enforce
-        message: >-
-          Terraform objects are only allowed in namespaces labelled
-          dantofa.dev/terraform=enabled. Add that label to namespace
-          {{request.namespace}} to opt in (it also provisions the tf-runner
-          ServiceAccount the runner pods use).
-        deny: {}
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: dantofa.dev/terraform
+          operator: NotIn
+          values: ["enabled"]
+    resourceRules:
+      - apiGroups: [infra.contrib.fluxcd.io]
+        apiVersions: [v1alpha2]
+        operations: [CREATE, UPDATE]
+        resources: [terraforms]
+  validations:
+    # Everything the selector matched is denied; the selector is the rule.
+    - expression: "false"
+      message: >-
+        Terraform objects are only allowed in namespaces labelled
+        dantofa.dev/terraform=enabled.
+      messageExpression: >-
+        'Terraform objects are only allowed in namespaces labelled
+        dantofa.dev/terraform=enabled. Add that label to namespace ' +
+        request.namespace + ' to opt in (it also provisions the tf-runner
+        ServiceAccount the runner pods use).'

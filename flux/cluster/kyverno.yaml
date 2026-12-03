@@ -6,7 +6,7 @@
 #
 # wait is set, and it is load-bearing rather than cosmetic. kyverno-policies
 # `dependsOn` this stack; without wait that dependency is satisfied as soon as the
-# manifests are APPLIED, so the ClusterPolicies can land while the admission
+# manifests are APPLIED, so the policies can land while the admission
 # controller is still starting. Kyverno registers its resource webhooks from those
 # policies, and `validate.kyverno.svc-fail` is fail-closed over every namespace but
 # kube-system and kyverno-system — so for the seconds between registration and the
