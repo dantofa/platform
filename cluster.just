@@ -43,7 +43,11 @@
 
 # Dispatchers: `just cluster <area> <action>` -> `just cluster-<area>-<action>`,
 # extending the platform's existing `local {{action}}` / `github {{action}}` pattern.
+# The top one also warns when this module has drifted from the devbox profile's
+# copy: `devbox update` inside an open shell refreshes the profile (and dctl) but
+# not this copy, since devbox skips the init_hook there. Outside devbox it is a no-op.
 cluster area *args:
+  @if [ -n "${DEVBOX_PACKAGES_DIR:-}" ] && [ -f "$DEVBOX_PACKAGES_DIR/cluster.just" ] && ! cmp -s "$DEVBOX_PACKAGES_DIR/cluster.just" {{quote(source_file())}}; then echo "warning: {{source_file()}} is out of date with the platform pin (devbox update in an open shell?); refresh it with: bash \"\$DEVBOX_PACKAGES_DIR/platform-sync.sh\"" >&2; fi
   {{quote(just_executable())}} --justfile {{quote(justfile())}} cluster-{{area}} {{args}}
 
 cluster-verify action *args:

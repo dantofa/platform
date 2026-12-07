@@ -7,6 +7,7 @@
     "github:dantofa/platform#cluster-just",
     "github:dantofa/platform#trivyignore-base",
     "github:dantofa/platform#skills",
+    "github:dantofa/platform#platform-sync",
     "github:dantofa/platform#ensure-justfile",
     "github:dantofa/platform#ensure-renovate",
     "github:dantofa/platform#ensure-devbox-update",
@@ -21,15 +22,11 @@
   "shell": {
     "init_hook": [
       "for p in '.kubeconfig' '.local.pem' '.just/' '.devbox/' '.claude/skills/dantofa-platform/'; do command grep -qxF \"$p\" .gitignore 2>/dev/null || printf '%s\\n' \"$p\" >> .gitignore; done",
-      "mkdir -p .just",
-      "install -m 0644 \"$DEVBOX_PACKAGES_DIR/cluster.just\" .just/cluster.just",
-      "install -m 0644 \"$DEVBOX_PACKAGES_DIR/trivyignore-cluster\" .just/.trivyignore-base",
+      "bash \"$DEVBOX_PACKAGES_DIR/platform-sync.sh\"",
       "bash \"$DEVBOX_PACKAGES_DIR/ensure-justfile.sh\"",
       "bash \"$DEVBOX_PACKAGES_DIR/ensure-renovate.sh\"",
       "bash \"$DEVBOX_PACKAGES_DIR/ensure-devbox-update.sh\"",
-      "bash \"$DEVBOX_PACKAGES_DIR/ensure-preview.sh\"",
-      "mkdir -p .claude/skills/dantofa-platform",
-      "install -m 0644 \"$DEVBOX_PACKAGES_DIR/SKILL.md\" .claude/skills/dantofa-platform/SKILL.md"
+      "bash \"$DEVBOX_PACKAGES_DIR/ensure-preview.sh\""
     ]
   }
 }
