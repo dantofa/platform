@@ -69,6 +69,8 @@ jobs:
 
       - name: Capture failure diagnostics
         if: failure()
+        env:
+          DIAG_DIR: scan-diagnostics
         run: |
           mkdir -p scan-diagnostics
           nix develop --command just cluster debug > scan-diagnostics/cluster-debug.txt 2>&1 || true

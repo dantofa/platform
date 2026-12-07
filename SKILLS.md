@@ -317,9 +317,9 @@ into your recipes):
   never touched. kind shares your disk with its own etcd, so bootstrap keeps the
   background load low: Trivy runs at most `--scan-concurrency` (default 2) scan jobs
   against a shared in-cluster Trivy server, and Velero's daily scheduled backup is
-  off (`--backup-schedule` turns it on). Velero is still installed, so on-demand
-  backups and `just cluster verify backup|restore` work as usual. Pass either flag
-  through `just cluster local create --scan-concurrency 4`. On a slow machine,
+  not installed. Velero is still installed, so on-demand backups and
+  `just cluster verify backup|restore` work as usual. Pass the flag through
+  `just cluster local create --scan-concurrency 4`. On a slow machine,
   `cluster verify image-scan` takes longer; `IMAGE_SCAN_TIMEOUT` (seconds, default
   1200) raises its wait.
 - **Preview (DOKS, ephemeral)** —

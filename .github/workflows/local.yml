@@ -147,6 +147,8 @@ jobs:
       # down, so the failure can still be diagnosed afterwards.
       - name: Capture failure diagnostics
         if: failure()
+        env:
+          DIAG_DIR: local-diagnostics
         run: |
           mkdir -p local-diagnostics
           nix develop --command just cluster debug > local-diagnostics/cluster-debug.txt 2>&1 || true

@@ -298,8 +298,6 @@ func newLocalBootstrapCmd() *cobra.Command {
 		"Deployment environment label (${env}) applied to metrics sent to a shared remote stack, alongside the cluster name.")
 	f.IntVar(&load.ScanConcurrency, "scan-concurrency", load.ScanConcurrency,
 		"Most trivy-operator scan jobs run at once (${trivy_scan_concurrency}). Kept low on kind: each job is disk-heavy, and the disk is shared with etcd.")
-	f.BoolVar(&load.BackupSchedule, "backup-schedule", load.BackupSchedule,
-		"Install Velero's daily scheduled backup. Off on kind, where it only copies the cluster into its own SeaweedFS; on-demand backups work either way.")
 	_ = cmd.MarkFlagRequired("base-domain")
 	f.StringVar(&bwToken, "bitwarden-token", "", "Bitwarden machine-account token for the ESO secret-zero (default $BWS_ACCESS_TOKEN).")
 	f.StringVar(&bwProjectID, "bitwarden-project-id", "", "Bitwarden project ID for the ClusterSecretStore (default $BWS_PROJECT_ID).")

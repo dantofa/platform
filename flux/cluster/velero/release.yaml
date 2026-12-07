@@ -70,9 +70,10 @@ spec:
             s3ForcePathStyle: "true"
     schedules:
       daily:
-        # true omits the Schedule entirely; kind's default (core.LoadProfile),
-        # where a scheduled backup copies the cluster into its own SeaweedFS.
-        disabled: ${velero_schedule_disabled}
+        # true omits the Schedule entirely. kind's backup-target sets it: there a
+        # scheduled backup only copies the cluster into its own SeaweedFS, on the
+        # same disk as etcd. On-demand backups (`cluster verify backup`) still work.
+        disabled: ${velero_schedule_disabled:=false}
         schedule: "0 1 * * *"
         # Never fire on creation, i.e. mid-bootstrap; the first run is the next 01:00.
         skipImmediately: true

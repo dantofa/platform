@@ -2,6 +2,7 @@
 # Backup coordinates the local `velero` Kustomization substitutes into the Velero
 # HelmRelease. endpoint is the in-cluster SeaweedFS S3 service (plain HTTP);
 # region is a dummy (SeaweedFS ignores it, but the AWS SDK requires a value).
+# velero_schedule_disabled drops the daily Schedule (see the Velero release).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -11,3 +12,4 @@ data:
   bucket: local-backup
   region: us-east-1
   endpoint: http://backup-s3.velero.svc.cluster.local:8333
+  velero_schedule_disabled: "true"

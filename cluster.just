@@ -37,6 +37,7 @@
 #                     cluster's own, from cluster-vars)
 #   DB_DRILL_SKIP_ROTATION  skip the credential-rotation half, which briefly breaks
 #                     WAL archiving for every database on the cluster
+#   DIAG_DIR          where `cluster debug` writes its snapshot (default: preview-diagnostics)
 #   IMAGE_SCAN_TIMEOUT  seconds `cluster verify image-scan` waits for trivy-operator
 #                     to finish scanning (default: 1200)
 
@@ -943,15 +944,15 @@ cluster-local-curl *args:
   set -euo pipefail
   curl --insecure {{args}}
 
-# Snapshot cluster + Flux state into ./preview-diagnostics for CI to upload as
-# artifacts on a failed run (the cluster is destroyed afterwards, so this is the
+# Snapshot cluster + Flux state into ${DIAG_DIR:-preview-diagnostics} for CI to
+# upload as artifacts on a failed run (the cluster is destroyed afterwards, so this is the
 # only surviving record). Everything is best-effort: a partial capture from a
 # half-provisioned or unreachable cluster is still worth keeping, so this recipe
 # never fails the run. Reads KUBECONFIG (falls back to ./.kubeconfig).
 cluster-debug:
   #!/usr/bin/env bash
   set -uo pipefail
-  out=preview-diagnostics
+  out="${DIAG_DIR:-preview-diagnostics}"
   mkdir -p "$out"
   export KUBECONFIG="${KUBECONFIG:-.kubeconfig}"
   if [ ! -s "$KUBECONFIG" ] || ! kubectl cluster-info >"$out/cluster-info.txt" 2>&1; then
