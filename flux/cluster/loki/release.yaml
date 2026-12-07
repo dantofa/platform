@@ -84,3 +84,9 @@ spec:
       enabled: false
     minio:
       enabled: false
+    # The rules sidecar loads ruler rules from labelled ConfigMaps. The platform
+    # ships none (alerting lives in Grafana Cloud), so it would only watch -- and
+    # its k8s-sidecar image is one more to keep CVE-clean.
+    sidecar:
+      rules:
+        enabled: false
