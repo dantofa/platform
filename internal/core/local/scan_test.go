@@ -36,8 +36,8 @@ func TestScanValues(t *testing.T) {
 		want        string
 		wantErr     bool
 	}{
-		{concurrency: DefaultScanConcurrency, want: "operator:\n  scanJobsConcurrentLimit: 2\n"},
-		{concurrency: 10, want: "operator:\n  scanJobsConcurrentLimit: 10\n"},
+		{concurrency: DefaultScanConcurrency, want: "operator:\n  scanJobsConcurrentLimit: 2\n  builtInTrivyServer: true\n"},
+		{concurrency: 10, want: "operator:\n  scanJobsConcurrentLimit: 10\n  builtInTrivyServer: true\n"},
 		{concurrency: 0, wantErr: true},
 		{concurrency: -1, wantErr: true},
 	}
@@ -69,7 +69,7 @@ func TestProvisionScanValues(t *testing.T) {
 		t.Fatalf("namespaces ensured = %v, want [%s]", f.namespaces, ScanValuesNamespace)
 	}
 	got := f.configMaps[ScanValuesNamespace+"/"+ScanValuesName]
-	if want := "operator:\n  scanJobsConcurrentLimit: 3\n"; got[ScanValuesKey] != want {
+	if want := "operator:\n  scanJobsConcurrentLimit: 3\n  builtInTrivyServer: true\n"; got[ScanValuesKey] != want {
 		t.Fatalf("ConfigMap %s = %q, want %q", ScanValuesKey, got[ScanValuesKey], want)
 	}
 }
