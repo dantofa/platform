@@ -175,10 +175,6 @@ const (
 	// applied to metrics forwarded to a shared remote stack (Grafana Cloud) so one
 	// stack can tell clusters apart alongside ${cluster_name}. Set from --env.
 	VarEnv = "env"
-	// VarTrivyScanConcurrency caps concurrent trivy-operator scan jobs (see
-	// LocalScanConcurrency). The release carries its own `:=` default, which is the
-	// DOKS behaviour, so only kind writes it.
-	VarTrivyScanConcurrency = "trivy_scan_concurrency"
 
 	// Per-cluster cost constants the cost dashboard multiplies the always-collected
 	// metrics by (node count, PV bytes, LB count, egress). dctl writes them at
@@ -362,23 +358,6 @@ func CostVars(nodeHourlyUSD, nodeTransferGiB, blockStorageGiBHourlyUSD, lbHourly
 		VarBlockStorageGiBHourly: f(blockStorageGiBHourlyUSD),
 		VarLBHourlyPrice:         f(lbHourlyUSD),
 	}
-}
-
-// LocalScanConcurrency is how many trivy-operator scan jobs kind runs at once.
-// Each job unpacks its own copy of the vulnerability DB, and kind shares the
-// developer's disk with its own etcd: the chart default (10) starved etcd and
-// crash-looped the control plane during bootstrap. DOKS writes no value and keeps
-// the release's default. (kind's other bootstrap writer, Velero's daily backup,
-// is dropped by flux/local's backup-target.)
-const LocalScanConcurrency = 2
-
-// ScanVars formats the scan-job limit into the cluster-vars entry the trivy stack
-// substitutes.
-func ScanVars(concurrency int) (map[string]string, error) {
-	if concurrency < 1 {
-		return nil, fmt.Errorf("scan concurrency must be at least 1, got %d", concurrency)
-	}
-	return map[string]string{VarTrivyScanConcurrency: strconv.Itoa(concurrency)}, nil
 }
 
 // DNSZone returns the registrable domain (eTLD+1) of an ingress base_domain,

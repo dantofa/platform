@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
-	"maps"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -988,36 +986,6 @@ func TestValidateBitwardenConfig(t *testing.T) {
 			if tc.wantErr != (err != nil) {
 				t.Fatalf("ValidateBitwardenConfig(%q,%q,%q) err=%v, wantErr=%v",
 					tc.token, tc.projectID, tc.orgID, err, tc.wantErr)
-			}
-		})
-	}
-}
-
-func TestScanVars(t *testing.T) {
-	cases := []struct {
-		concurrency int
-		want        map[string]string
-		wantErr     bool
-	}{
-		{concurrency: LocalScanConcurrency, want: map[string]string{VarTrivyScanConcurrency: "2"}},
-		{concurrency: 10, want: map[string]string{VarTrivyScanConcurrency: "10"}},
-		{concurrency: 0, wantErr: true},
-		{concurrency: -1, wantErr: true},
-	}
-	for _, tc := range cases {
-		t.Run(strconv.Itoa(tc.concurrency), func(t *testing.T) {
-			got, err := ScanVars(tc.concurrency)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("ScanVars(%d) = %v, want an error", tc.concurrency, got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("ScanVars(%d): %v", tc.concurrency, err)
-			}
-			if !maps.Equal(got, tc.want) {
-				t.Fatalf("ScanVars(%d) = %v, want %v", tc.concurrency, got, tc.want)
 			}
 		})
 	}

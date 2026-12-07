@@ -24,6 +24,17 @@ spec:
     crds: CreateReplace
     remediation:
       retries: 3
+  # kind's bootstrap writes this (scan-job concurrency; see core/local.ScanValues):
+  # each scan job unpacks its own vulnerability DB, and kind's disk is shared with
+  # etcd. Absent on DOKS, which keeps the chart defaults. Deliberately not a
+  # ${...} substitution: on an upgrade this release can reconcile before its
+  # Kustomization gains the postBuild, and the operator then crash-loops on the
+  # literal placeholder.
+  valuesFrom:
+    - kind: ConfigMap
+      name: trivy-scan-values
+      valuesKey: values.yaml
+      optional: true
   values:
     operator:
       vulnerabilityScannerEnabled: true
@@ -31,10 +42,6 @@ spec:
       rbacAssessmentScannerEnabled: false
       # Daily rescan at midnight catches new CVEs on images that have not been redeployed.
       scanJobSchedule: "0 0 * * *"
-      # From cluster-vars (core.LocalScanConcurrency); the default is the chart's
-      # and what DOKS runs. Each scan job unpacks its own vulnerability DB, so kind,
-      # whose disk is shared with etcd, runs only a few at once.
-      scanJobsConcurrentLimit: ${trivy_scan_concurrency:=10}
     resources:
       requests:
         cpu: 100m
