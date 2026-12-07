@@ -37,6 +37,8 @@
 #                     cluster's own, from cluster-vars)
 #   DB_DRILL_SKIP_ROTATION  skip the credential-rotation half, which briefly breaks
 #                     WAL archiving for every database on the cluster
+#   IMAGE_SCAN_TIMEOUT  seconds `cluster verify image-scan` waits for trivy-operator
+#                     to finish scanning (default: 1200)
 
 # Dispatchers: `just cluster <area> <action>` -> `just cluster-<area>-<action>`,
 # extending the platform's existing `local {{action}}` / `github {{action}}` pattern.
@@ -602,24 +604,30 @@ cluster-verify-image-scan:
   extra_ignore="${TRIVYIGNORE_LOCAL:-.trivyignore-cluster}"
   # trivy-operator scans asynchronously (a fresh cluster's first scans include a
   # trivy-DB download), so wait until the report count is non-zero and stops
-  # growing (stable across two polls) before evaluating. Fail closed if no report
-  # ever appears -- a gate that silently passes an unscanned cluster is worthless.
-  echo "Waiting for trivy-operator VulnerabilityReports to stabilize..."
-  deadline=$((SECONDS + 480))
+  # growing with no scan job in flight, across three polls (60s, longer than the
+  # operator's 30s requeue between queued scans), before evaluating. A count alone
+  # can sit still for a minute while a long scan holds every slot -- kind runs only
+  # a couple at once -- and the gate would then judge a partial set. Fail closed if
+  # no report ever appears -- a gate that silently passes an unscanned cluster is
+  # worthless.
+  timeout="${IMAGE_SCAN_TIMEOUT:-1200}"
+  echo "Waiting for trivy-operator VulnerabilityReports to stabilize (up to ${timeout}s)..."
+  deadline=$((SECONDS + timeout))
   prev=-1
   stable=0
   while :; do
     n="$( { kubectl get "$crd" -A --no-headers 2>/dev/null || true; } | wc -l | tr -d ' ')"
-    echo "  reports: $n"
-    if [ "$n" -gt 0 ] && [ "$n" = "$prev" ]; then
+    jobs="$( { kubectl get jobs -A -l app.kubernetes.io/managed-by=trivy-operator --no-headers 2>/dev/null || true; } | wc -l | tr -d ' ')"
+    echo "  reports: $n, scan jobs: $jobs"
+    if [ "$n" -gt 0 ] && [ "$n" = "$prev" ] && [ "$jobs" -eq 0 ]; then
       stable=$((stable + 1))
-      [ "$stable" -ge 2 ] && break
+      [ "$stable" -ge 3 ] && break
     else
       stable=0
     fi
     if [ "$SECONDS" -ge "$deadline" ]; then
-      [ "$n" -eq 0 ] && { echo "no VulnerabilityReports after 480s (trivy-operator did not scan); failing closed"; exit 1; }
-      echo "report count still changing after 480s; evaluating the $n reports present"
+      [ "$n" -eq 0 ] && { echo "no VulnerabilityReports after ${timeout}s (trivy-operator did not scan); failing closed"; exit 1; }
+      echo "scans still running after ${timeout}s; evaluating the $n reports present"
       break
     fi
     prev="$n"

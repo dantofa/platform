@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -986,6 +987,53 @@ func TestValidateBitwardenConfig(t *testing.T) {
 			if tc.wantErr != (err != nil) {
 				t.Fatalf("ValidateBitwardenConfig(%q,%q,%q) err=%v, wantErr=%v",
 					tc.token, tc.projectID, tc.orgID, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadProfileVars(t *testing.T) {
+	cases := []struct {
+		name    string
+		profile LoadProfile
+		want    map[string]string
+		wantErr bool
+	}{
+		{
+			name:    "local default",
+			profile: LocalLoadProfile,
+			want: map[string]string{
+				VarTrivyScanConcurrency:   "2",
+				VarTrivyBuiltInServer:     "true",
+				VarVeleroScheduleDisabled: "true",
+			},
+		},
+		{
+			name:    "schedule kept",
+			profile: LoadProfile{ScanConcurrency: 10, BackupSchedule: true},
+			want: map[string]string{
+				VarTrivyScanConcurrency:   "10",
+				VarTrivyBuiltInServer:     "false",
+				VarVeleroScheduleDisabled: "false",
+			},
+		},
+		{name: "zero concurrency", profile: LoadProfile{}, wantErr: true},
+		{name: "negative concurrency", profile: LoadProfile{ScanConcurrency: -1}, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.profile.Vars()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Vars() = %v, want an error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Vars(): %v", err)
+			}
+			if !maps.Equal(got, tc.want) {
+				t.Fatalf("Vars() = %v, want %v", got, tc.want)
 			}
 		})
 	}

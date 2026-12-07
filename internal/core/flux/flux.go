@@ -175,6 +175,11 @@ const (
 	// applied to metrics forwarded to a shared remote stack (Grafana Cloud) so one
 	// stack can tell clusters apart alongside ${cluster_name}. Set from --env.
 	VarEnv = "env"
+	// Background-load knobs (see LoadProfile). Each manifest that reads one carries
+	// its own `:=` default, which is the DOKS behaviour, so only kind writes them.
+	VarTrivyScanConcurrency   = "trivy_scan_concurrency"
+	VarTrivyBuiltInServer     = "trivy_builtin_server"
+	VarVeleroScheduleDisabled = "velero_schedule_disabled"
 
 	// Per-cluster cost constants the cost dashboard multiplies the always-collected
 	// metrics by (node count, PV bytes, LB count, egress). dctl writes them at
@@ -358,6 +363,39 @@ func CostVars(nodeHourlyUSD, nodeTransferGiB, blockStorageGiBHourlyUSD, lbHourly
 		VarBlockStorageGiBHourly: f(blockStorageGiBHourlyUSD),
 		VarLBHourlyPrice:         f(lbHourlyUSD),
 	}
+}
+
+// LoadProfile is how much background I/O the shared stacks generate: how many
+// trivy-operator scan jobs run at once, whether they share one in-cluster Trivy
+// server (one vulnerability-DB copy) instead of each unpacking its own, and
+// whether Velero's daily scheduled backup is installed. A kind cluster shares the
+// developer's disk with its own etcd, so the chart defaults (10 standalone scan
+// jobs, plus a backup that fs-copies every volume into the in-cluster SeaweedFS)
+// starve etcd and crash-loop the control plane during bootstrap. DOKS writes no
+// profile and keeps the manifests' defaults.
+type LoadProfile struct {
+	ScanConcurrency   int
+	BuiltInScanServer bool
+	// BackupSchedule keeps the daily Schedule. Velero itself stays installed
+	// either way, so on-demand backups (`cluster verify backup|restore`) work.
+	BackupSchedule bool
+}
+
+// LocalLoadProfile is kind's default: two scan jobs against a shared Trivy
+// server, and no scheduled backup (it would only copy the cluster into itself).
+var LocalLoadProfile = LoadProfile{ScanConcurrency: 2, BuiltInScanServer: true}
+
+// Vars formats the profile into cluster-vars entries for the trivy and velero
+// stacks.
+func (p LoadProfile) Vars() (map[string]string, error) {
+	if p.ScanConcurrency < 1 {
+		return nil, fmt.Errorf("scan concurrency must be at least 1, got %d", p.ScanConcurrency)
+	}
+	return map[string]string{
+		VarTrivyScanConcurrency:   strconv.Itoa(p.ScanConcurrency),
+		VarTrivyBuiltInServer:     strconv.FormatBool(p.BuiltInScanServer),
+		VarVeleroScheduleDisabled: strconv.FormatBool(!p.BackupSchedule),
+	}, nil
 }
 
 // DNSZone returns the registrable domain (eTLD+1) of an ingress base_domain,

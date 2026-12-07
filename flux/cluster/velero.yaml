@@ -6,6 +6,9 @@
 # bootstrapped). Its own substituteFrom binds the SeaweedFS/Spaces coordinates
 # from the backup-target ConfigMap, which the root ordering guarantees exists
 # first (local: the local-requirements root; DOKS: `dctl do cluster bootstrap`).
+# cluster-vars lives in flux-system, out of this namespace's reach, so the one
+# cluster-var the release needs is relayed through postBuild.substitute: the root
+# resolves it here, then this Kustomization substitutes it into the release.
 # CI proves this stack works via `just cluster verify backup|restore`, run from
 # `local.yml` on every PR.
 #
@@ -26,6 +29,8 @@ spec:
     name: ${source_name}
     namespace: flux-system
   postBuild:
+    substitute:
+      velero_schedule_disabled: "${velero_schedule_disabled:=false}"
     substituteFrom:
       - kind: ConfigMap
         name: backup-target

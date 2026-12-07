@@ -70,8 +70,12 @@ spec:
             s3ForcePathStyle: "true"
     schedules:
       daily:
-        disabled: false
+        # true omits the Schedule entirely; kind's default (core.LoadProfile),
+        # where a scheduled backup copies the cluster into its own SeaweedFS.
+        disabled: ${velero_schedule_disabled}
         schedule: "0 1 * * *"
+        # Never fire on creation, i.e. mid-bootstrap; the first run is the next 01:00.
+        skipImmediately: true
         useOwnerReferencesInBackup: false
         template:
           ttl: "720h"
