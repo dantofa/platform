@@ -175,10 +175,10 @@ const (
 	// applied to metrics forwarded to a shared remote stack (Grafana Cloud) so one
 	// stack can tell clusters apart alongside ${cluster_name}. Set from --env.
 	VarEnv = "env"
-	// Background-load knobs (see LoadProfile). Each manifest that reads one carries
-	// its own `:=` default, which is the DOKS behaviour, so only kind writes them.
+	// VarTrivyScanConcurrency caps concurrent trivy-operator scan jobs (see
+	// LocalScanConcurrency). The release carries its own `:=` default, which is the
+	// DOKS behaviour, so only kind writes it.
 	VarTrivyScanConcurrency = "trivy_scan_concurrency"
-	VarTrivyBuiltInServer   = "trivy_builtin_server"
 
 	// Per-cluster cost constants the cost dashboard multiplies the always-collected
 	// metrics by (node count, PV bytes, LB count, egress). dctl writes them at
@@ -364,31 +364,21 @@ func CostVars(nodeHourlyUSD, nodeTransferGiB, blockStorageGiBHourlyUSD, lbHourly
 	}
 }
 
-// LoadProfile is how much disk I/O trivy-operator generates: how many scan jobs
-// run at once, and whether they share one in-cluster Trivy server (one
-// vulnerability-DB copy) instead of each unpacking its own. A kind cluster shares
-// the developer's disk with its own etcd, so the chart defaults (10 standalone
-// jobs) starve etcd and crash-loop the control plane during bootstrap. DOKS
-// writes no profile and keeps the manifests' defaults. (kind's other bootstrap
-// writer, Velero's daily backup, is dropped by flux/local's backup-target.)
-type LoadProfile struct {
-	ScanConcurrency   int
-	BuiltInScanServer bool
-}
+// LocalScanConcurrency is how many trivy-operator scan jobs kind runs at once.
+// Each job unpacks its own copy of the vulnerability DB, and kind shares the
+// developer's disk with its own etcd: the chart default (10) starved etcd and
+// crash-looped the control plane during bootstrap. DOKS writes no value and keeps
+// the release's default. (kind's other bootstrap writer, Velero's daily backup,
+// is dropped by flux/local's backup-target.)
+const LocalScanConcurrency = 2
 
-// LocalLoadProfile is kind's default: two scan jobs against a shared Trivy
-// server.
-var LocalLoadProfile = LoadProfile{ScanConcurrency: 2, BuiltInScanServer: true}
-
-// Vars formats the profile into cluster-vars entries for the trivy stack.
-func (p LoadProfile) Vars() (map[string]string, error) {
-	if p.ScanConcurrency < 1 {
-		return nil, fmt.Errorf("scan concurrency must be at least 1, got %d", p.ScanConcurrency)
+// ScanVars formats the scan-job limit into the cluster-vars entry the trivy stack
+// substitutes.
+func ScanVars(concurrency int) (map[string]string, error) {
+	if concurrency < 1 {
+		return nil, fmt.Errorf("scan concurrency must be at least 1, got %d", concurrency)
 	}
-	return map[string]string{
-		VarTrivyScanConcurrency: strconv.Itoa(p.ScanConcurrency),
-		VarTrivyBuiltInServer:   strconv.FormatBool(p.BuiltInScanServer),
-	}, nil
+	return map[string]string{VarTrivyScanConcurrency: strconv.Itoa(concurrency)}, nil
 }
 
 // DNSZone returns the registrable domain (eTLD+1) of an ingress base_domain,

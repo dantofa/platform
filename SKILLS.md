@@ -316,7 +316,7 @@ into your recipes):
   it and `delete` removes it. Your global `~/.kube/config` and its current context are
   never touched. kind shares your disk with its own etcd, so bootstrap keeps the
   background load low: Trivy runs at most `--scan-concurrency` (default 2) scan jobs
-  against a shared in-cluster Trivy server, and Velero's daily scheduled backup is
+  at once, and Velero's daily scheduled backup is
   not installed. Velero is still installed, so on-demand backups and
   `just cluster verify backup|restore` work as usual. Pass the flag through
   `just cluster local create --scan-concurrency 4`. On a slow machine,

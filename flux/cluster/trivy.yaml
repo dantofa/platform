@@ -4,8 +4,7 @@
 # the other shared stacks its sourceRef is source-agnostic — the
 # ${source_kind}/${source_name} placeholders are filled by the root's
 # postBuild.substituteFrom the cluster-vars ConfigMap. Its own substituteFrom
-# fills the scan-load knobs in the release (${trivy_scan_concurrency},
-# ${trivy_builtin_server}), each defaulted there.
+# fills the release's scan-job limit (${trivy_scan_concurrency}, defaulted there).
 #
 # wait: true so a terminal HelmRelease (not just a slow one) is caught by the
 # verify gate instead of reporting Ready the moment the manifests are applied.

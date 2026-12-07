@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -992,46 +993,31 @@ func TestValidateBitwardenConfig(t *testing.T) {
 	}
 }
 
-func TestLoadProfileVars(t *testing.T) {
+func TestScanVars(t *testing.T) {
 	cases := []struct {
-		name    string
-		profile LoadProfile
-		want    map[string]string
-		wantErr bool
+		concurrency int
+		want        map[string]string
+		wantErr     bool
 	}{
-		{
-			name:    "local default",
-			profile: LocalLoadProfile,
-			want: map[string]string{
-				VarTrivyScanConcurrency: "2",
-				VarTrivyBuiltInServer:   "true",
-			},
-		},
-		{
-			name:    "chart defaults",
-			profile: LoadProfile{ScanConcurrency: 10},
-			want: map[string]string{
-				VarTrivyScanConcurrency: "10",
-				VarTrivyBuiltInServer:   "false",
-			},
-		},
-		{name: "zero concurrency", profile: LoadProfile{}, wantErr: true},
-		{name: "negative concurrency", profile: LoadProfile{ScanConcurrency: -1}, wantErr: true},
+		{concurrency: LocalScanConcurrency, want: map[string]string{VarTrivyScanConcurrency: "2"}},
+		{concurrency: 10, want: map[string]string{VarTrivyScanConcurrency: "10"}},
+		{concurrency: 0, wantErr: true},
+		{concurrency: -1, wantErr: true},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.profile.Vars()
+		t.Run(strconv.Itoa(tc.concurrency), func(t *testing.T) {
+			got, err := ScanVars(tc.concurrency)
 			if tc.wantErr {
 				if err == nil {
-					t.Fatalf("Vars() = %v, want an error", got)
+					t.Fatalf("ScanVars(%d) = %v, want an error", tc.concurrency, got)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("Vars(): %v", err)
+				t.Fatalf("ScanVars(%d): %v", tc.concurrency, err)
 			}
 			if !maps.Equal(got, tc.want) {
-				t.Fatalf("Vars() = %v, want %v", got, tc.want)
+				t.Fatalf("ScanVars(%d) = %v, want %v", tc.concurrency, got, tc.want)
 			}
 		})
 	}

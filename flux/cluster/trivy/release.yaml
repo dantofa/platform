@@ -31,16 +31,10 @@ spec:
       rbacAssessmentScannerEnabled: false
       # Daily rescan at midnight catches new CVEs on images that have not been redeployed.
       scanJobSchedule: "0 0 * * *"
-      # Load knobs from cluster-vars (core.LoadProfile); the defaults are the
-      # chart's and what DOKS runs. Each scan job is disk-heavy, so kind runs few
-      # at once and points them at a built-in Trivy server, which holds the one
-      # vulnerability DB instead of every job unpacking its own copy.
+      # From cluster-vars (core.LocalScanConcurrency); the default is the chart's
+      # and what DOKS runs. Each scan job unpacks its own vulnerability DB, so kind,
+      # whose disk is shared with etcd, runs only a few at once.
       scanJobsConcurrentLimit: ${trivy_scan_concurrency:=10}
-      builtInTrivyServer: ${trivy_builtin_server:=false}
-      # The server's PVC is a re-downloadable DB cache; keep it out of Velero's
-      # file-system backups.
-      serverAdditionalAnnotations:
-        backup.velero.io/backup-volumes-excludes: data
     resources:
       requests:
         cpu: 100m

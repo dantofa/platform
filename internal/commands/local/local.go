@@ -108,7 +108,7 @@ func newLocalBootstrapCmd() *cobra.Command {
 		metricsRemote                                              bool
 		grafanaCloud                                               bool
 		env                                                        string
-		load                                                       = fluxcore.LocalLoadProfile
+		scanConcurrency                                            int
 	)
 	cmd := &cobra.Command{
 		Use:   "bootstrap [name]",
@@ -125,7 +125,7 @@ func newLocalBootstrapCmd() *cobra.Command {
 			ctx := cmd.Context()
 			name := nameArg(args)
 			// Checked before anything touches the cluster.
-			loadVars, err := load.Vars()
+			scanVars, err := fluxcore.ScanVars(scanConcurrency)
 			if err != nil {
 				return render.Fail(err)
 			}
@@ -263,7 +263,7 @@ func newLocalBootstrapCmd() *cobra.Command {
 			// zero — the ${...} keys still exist so substitution stays valid and the
 			// cost panels simply read 0.
 			maps.Copy(vars, fluxcore.CostVars(0, 0, 0, 0))
-			maps.Copy(vars, loadVars)
+			maps.Copy(vars, scanVars)
 			res, err := fluxcore.Bootstrap(ctx, fluxclient.New(kubePath), kc, fluxVersion,
 				fluxcore.SourceSpec{
 					Type: fluxcore.SourceOCI, Name: sourceName, URL: url, Revision: tag, Insecure: true,
@@ -296,7 +296,7 @@ func newLocalBootstrapCmd() *cobra.Command {
 		"Forward a curated metrics subset to Grafana Cloud (needs the GRAFANA_CLOUD_ACCESS_{URL,USER,TOKEN} bws secrets). The real remote; not for preview.")
 	f.StringVar(&env, "env", "local",
 		"Deployment environment label (${env}) applied to metrics sent to a shared remote stack, alongside the cluster name.")
-	f.IntVar(&load.ScanConcurrency, "scan-concurrency", load.ScanConcurrency,
+	f.IntVar(&scanConcurrency, "scan-concurrency", fluxcore.LocalScanConcurrency,
 		"Most trivy-operator scan jobs run at once (${trivy_scan_concurrency}). Kept low on kind: each job is disk-heavy, and the disk is shared with etcd.")
 	_ = cmd.MarkFlagRequired("base-domain")
 	f.StringVar(&bwToken, "bitwarden-token", "", "Bitwarden machine-account token for the ESO secret-zero (default $BWS_ACCESS_TOKEN).")
