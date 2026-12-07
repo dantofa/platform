@@ -21,6 +21,14 @@
 name: cnpg
 on:
   pull_request:
+# One run per PR at a time, never cancelled midway. Every run shares the PR's
+# CLUSTER_NAME and starts by deleting it, so without this a new push deletes the
+# cluster a running drill is using, and that run's always() teardown then deletes
+# the newer run's. Cancelling instead would interrupt a create/delete and leak
+# billed infrastructure. A newer push still replaces a run that is only queued.
+concurrency:
+  group: cnpg-${{ github.repository }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 permissions: {}
 env:
   FORCE_COLOR: ""
