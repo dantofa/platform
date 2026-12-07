@@ -108,6 +108,7 @@ func newLocalBootstrapCmd() *cobra.Command {
 		metricsRemote                                              bool
 		grafanaCloud                                               bool
 		env                                                        string
+		scanConcurrency                                            int
 	)
 	cmd := &cobra.Command{
 		Use:   "bootstrap [name]",
@@ -123,6 +124,10 @@ func newLocalBootstrapCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			name := nameArg(args)
+			// Checked before anything touches the cluster.
+			if _, err := localcore.ScanValues(scanConcurrency); err != nil {
+				return render.Fail(err)
+			}
 			kindClient := localclient.NewKindClient()
 
 			kubeconfig, err := localcore.GetKubeconfig(ctx, kindClient, name)
@@ -158,6 +163,9 @@ func newLocalBootstrapCmd() *cobra.Command {
 				return render.Fail(err)
 			}
 			if err := kc.EnsureNamespace(ctx, dbBackupNamespace); err != nil {
+				return render.Fail(err)
+			}
+			if err := localcore.ProvisionScanValues(ctx, kc, scanConcurrency); err != nil {
 				return render.Fail(err)
 			}
 
@@ -289,6 +297,8 @@ func newLocalBootstrapCmd() *cobra.Command {
 		"Forward a curated metrics subset to Grafana Cloud (needs the GRAFANA_CLOUD_ACCESS_{URL,USER,TOKEN} bws secrets). The real remote; not for preview.")
 	f.StringVar(&env, "env", "local",
 		"Deployment environment label (${env}) applied to metrics sent to a shared remote stack, alongside the cluster name.")
+	f.IntVar(&scanConcurrency, "scan-concurrency", localcore.DefaultScanConcurrency,
+		"Most trivy-operator scan jobs run at once. Kept low on kind: each job is disk-heavy, and the disk is shared with etcd.")
 	_ = cmd.MarkFlagRequired("base-domain")
 	f.StringVar(&bwToken, "bitwarden-token", "", "Bitwarden machine-account token for the ESO secret-zero (default $BWS_ACCESS_TOKEN).")
 	f.StringVar(&bwProjectID, "bitwarden-project-id", "", "Bitwarden project ID for the ClusterSecretStore (default $BWS_PROJECT_ID).")

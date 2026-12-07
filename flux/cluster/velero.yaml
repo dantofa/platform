@@ -6,6 +6,10 @@
 # bootstrapped). Its own substituteFrom binds the SeaweedFS/Spaces coordinates
 # from the backup-target ConfigMap, which the root ordering guarantees exists
 # first (local: the local-requirements root; DOKS: `dctl do cluster bootstrap`).
+# backup-target may also carry velero_schedule_disabled (kind sets it, DOKS
+# leaves the release's default). It cannot be relayed from cluster-vars through
+# postBuild.substitute: the root's substitution re-serializes this object, so a
+# relayed "true" lands as a YAML boolean and the string-typed field rejects it.
 # CI proves this stack works via `just cluster verify backup|restore`, run from
 # `local.yml` on every PR.
 #
