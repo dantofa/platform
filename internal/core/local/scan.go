@@ -6,9 +6,8 @@ import (
 )
 
 // DefaultScanConcurrency is how many trivy-operator scan jobs kind runs at once.
-// Each job unpacks its own copy of the vulnerability DB, and kind shares the
-// developer's disk with its own etcd: the chart default (10) starved etcd and
-// crash-looped the control plane during bootstrap.
+// kind shares the developer's disk with its own etcd: the chart default (10)
+// starved etcd and crash-looped the control plane during bootstrap.
 const DefaultScanConcurrency = 2
 
 // The ConfigMap the trivy-operator HelmRelease reads through an optional
@@ -33,13 +32,15 @@ type ScanValuesApplier interface {
 	ApplyConfigMap(ctx context.Context, namespace, name string, data map[string]string) error
 }
 
-// ScanValues renders the Helm values that cap concurrent scan jobs.
+// ScanValues renders kind's trivy-operator Helm values: concurrent scan jobs
+// capped, and the built-in Trivy server on, so the jobs share the one
+// vulnerability DB it holds instead of each downloading and unpacking its own.
 func ScanValues(concurrency int) (map[string]string, error) {
 	if concurrency < 1 {
 		return nil, fmt.Errorf("scan concurrency must be at least 1, got %d", concurrency)
 	}
 	return map[string]string{
-		ScanValuesKey: fmt.Sprintf("operator:\n  scanJobsConcurrentLimit: %d\n", concurrency),
+		ScanValuesKey: fmt.Sprintf("operator:\n  scanJobsConcurrentLimit: %d\n  builtInTrivyServer: true\n", concurrency),
 	}, nil
 }
 
