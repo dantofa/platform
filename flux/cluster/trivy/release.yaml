@@ -24,9 +24,9 @@ spec:
     crds: CreateReplace
     remediation:
       retries: 3
-  # kind's bootstrap writes this (scan-job concurrency; see core/local.ScanValues):
-  # each scan job unpacks its own vulnerability DB, and kind's disk is shared with
-  # etcd. Absent on DOKS, which keeps the chart defaults. Deliberately not a
+  # kind's bootstrap writes this (core/local.ScanValues): fewer concurrent scan
+  # jobs, sharing one built-in Trivy server's vulnerability DB, because kind's
+  # disk is shared with etcd. Absent on DOKS, which keeps the chart defaults. Deliberately not a
   # ${...} substitution: on an upgrade this release can reconcile before its
   # Kustomization gains the postBuild, and the operator then crash-loops on the
   # literal placeholder.
@@ -42,6 +42,10 @@ spec:
       rbacAssessmentScannerEnabled: false
       # Daily rescan at midnight catches new CVEs on images that have not been redeployed.
       scanJobSchedule: "0 0 * * *"
+      # Only rendered with the built-in Trivy server (kind): its PVC is a
+      # re-downloadable DB cache, so keep it out of Velero's file-system backups.
+      serverAdditionalAnnotations:
+        backup.velero.io/backup-volumes-excludes: data
     resources:
       requests:
         cpu: 100m
