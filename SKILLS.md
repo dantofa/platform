@@ -75,7 +75,13 @@ bump the pin. Nothing updates it for you; a stale pin is a stale platform.
 - **devbox** — `devbox update` re-resolves the plugin and rewrites `devbox.lock`
   (verified: it re-pins the platform's packages to the current platform rev, and the
   other devbox packages with them). Commit the lock, nothing else (the generated files
-  are build output). To get a weekly PR for it, call the platform's reusable workflow
+  are build output). **Inside an already-open `devbox shell`, the generated files do
+  not follow:** `devbox update`/`install` refresh `dctl` and the profile, but devbox
+  skips the init_hook there (so does `devbox run` from that shell), so `.just/` and
+  the skill stay at the old rev. Re-enter `devbox shell`, or run
+  `bash "$DEVBOX_PACKAGES_DIR/platform-sync.sh"`. `just cluster …` warns when
+  `.just/cluster.just` has drifted from the pin. A copy older than that warning cannot
+  warn, so after the first bump do one of these by hand. To get a weekly PR for it, call the platform's reusable workflow
   from a scheduled workflow of your own. The devbox plugin scaffolds this caller into
   `.github/workflows/devbox-update.yml` when the file is absent (commit it; it never
   edits an existing one). By hand:
@@ -232,6 +238,12 @@ spec:
   --name <yours>` publishes it and creates the `OCIRepository` `<yours>` on the
   cluster (pointed at the in-cluster registry; no kubectl lookup), so your root's
   `sourceRef` is `OCIRepository/<yours>`. Use `--cluster` if it is not named `local`.
+- **The kind artifact contains only `flux/`.** `push` leaves everything else out, so
+  your source, `.env` and build outputs never enter the cluster. On DOKS the
+  `GitRepository` holds the whole repo, so a path outside `flux/` works there and then
+  fails on kind with `path not found`. Keep **everything a reconcile root or a
+  `Terraform` object references by path** (kustomize bases, Terraform modules) under
+  `flux/`, e.g. `flux/terraform/<module>`, so both cluster types behave the same.
 - A **reconcile root** is a Flux `Kustomization` CR with `wait: true`, a
   source-agnostic `sourceRef` (`${source_kind}`/`${source_name}`), and
   `postBuild.substituteFrom` the `cluster-vars` ConfigMap. Add `dependsOn` to order
@@ -692,6 +704,12 @@ in its own namespace, or the `flux-system` source named after your namespace's
 name: `dctl local cluster push --name <tenant>` on kind, `dctl flux source create <tenant>`
 on DOKS. Anything else is denied with a message saying so. This is a guard against
 pointing at the wrong source, not a security boundary.
+
+**Where the module lives.** Put it under `flux/` (e.g. `flux/terraform/<module>`) and
+point the object's `path` there. On kind only `flux/` is pushed (see "Flux GitOps
+conventions"), so a module elsewhere is missing. The object then fails with `path not
+found` and **cannot be deleted** either: its finalizer needs the module to run
+`destroy`.
 
 **Applying and outputs.**
 - Set `approvePlan: auto`, or nothing is applied.

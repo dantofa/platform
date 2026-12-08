@@ -135,6 +135,17 @@
           destination = "/SKILL.md";
           text = builtins.readFile ./SKILLS.md;
         };
+        # The init_hook helper that copies the generated files above (cluster.just,
+        # the base ignore list, the skill) into the consumer's tree. A script so a
+        # downstream can re-run it after `devbox update` inside an open shell, where
+        # devbox skips the init_hook; cluster.just's dispatcher points at it when the
+        # copies drift from the profile. Same shape as ensure-justfile below.
+        platform-sync = (pkgsFor system).writeTextFile {
+          name = "platform-sync";
+          destination = "/platform-sync.sh";
+          text = builtins.readFile ./devbox/platform-sync.sh;
+          executable = true;
+        };
         # The init_hook helper that gives a consuming project a justfile importing
         # cluster.just. A script rather than another inline init_hook one-liner: it
         # has real edge cases (which filename just picks up, appending to a file with

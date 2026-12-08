@@ -17,6 +17,24 @@ test -f .just/.trivyignore-base || { echo ".trivyignore-base not materialized"; 
 echo "--- skill materialized for Claude Code (init_hook) ---"
 test -f .claude/skills/dantofa-platform/SKILL.md || { echo "SKILL.md not materialized"; exit 1; }
 
+echo "--- a stale .just/cluster.just warns, and platform-sync refreshes it ---"
+# Simulates `devbox update` in an open shell: the profile moved, the copy did not.
+# An appended comment keeps the module valid, so the dispatcher still runs. The
+# area does not exist, so the dispatch itself fails: capture the output first --
+# under pipefail, piping it straight into grep would take just's exit status.
+echo '# stale rev' >> .just/cluster.just
+out="$(just cluster no-such-area 2>&1 || true)"
+grep -qF "platform-sync.sh" <<<"$out" \
+  || { echo "no drift warning for a stale cluster.just:"; echo "$out"; exit 1; }
+bash "$DEVBOX_PACKAGES_DIR/platform-sync.sh"
+cmp -s .just/cluster.just "$DEVBOX_PACKAGES_DIR/cluster.just" \
+  || { echo "platform-sync did not refresh cluster.just"; exit 1; }
+out="$(just cluster no-such-area 2>&1 || true)"
+if grep -qF "platform-sync.sh" <<<"$out"; then
+  echo "drift warning shown for an up-to-date cluster.just:"; echo "$out"; exit 1
+fi
+echo "  ok warned when stale, refreshed, quiet after"
+
 echo "--- generated + local paths ignored, idempotently (init_hook) ---"
 for p in '.kubeconfig' '.local.pem' '.just/' '.devbox/' '.claude/skills/dantofa-platform/'; do
   grep -qxF "$p" .gitignore || { echo ".gitignore missing entry: $p"; exit 1; }
