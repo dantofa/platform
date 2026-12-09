@@ -57,8 +57,8 @@ legitimately needs to _not_ enforce an invariant, add a parameter deliberately.
 ## GitOps tree (`flux/`)
 
 Flux reconciles the platform stacks from one source (`platform`). `dctl … cluster
-bootstrap` installs Flux, registers the source (a `GitRepository` on DOKS, an
-`OCIRepository` on kind), and applies the **reconcile roots** as Kustomization CRs
+bootstrap` installs Flux through the **Flux Operator** (see below), registers
+the source (a `GitRepository` on DOKS, an `OCIRepository` on kind), and applies the **reconcile roots** as Kustomization CRs
 via client-go — not `flux create kustomization`, which can't express
 `postBuild.substituteFrom` or `dependsOn` — each with `wait: true`, so a root is
 Ready only once the objects it applies are (what `dependsOn` and the `dctl flux
@@ -85,6 +85,20 @@ Add a shared stack by dropping `<stack>.yaml` + a `<stack>/` directory into
 `flux/cluster/` and listing it in `flux/cluster/kustomization.yaml` (one line) —
 **and add the deployed tool to the toolset list in `README.md`** (that list is the
 single user-facing record of what the platform deploys; keep it in sync).
+
+**The Flux version follows the operator pin.** Bootstrap server-side applies the
+operator release `fluxcore.OperatorVersion` names (its `install.yaml`), waits for it
+to roll out, then applies the `flux` `FluxInstance` (fixed components incl. image
+automation, Flux's network policies on) and waits until the operator has handled
+_this_ apply (`reconcile.fluxcd.io/requestedAt` vs `status.lastHandledReconcileAt`)
+and it is Ready. The instance's version is a range (`2.x`) with no distribution
+artifact, so it resolves against the manifests embedded in the operator image: the
+controllers move only when Renovate bumps `OperatorVersion` (a CI-gated PR), never
+with the nixpkgs `flux` CLI. Sources, Kustomizations and reconcile requests are
+written through client-go too, so that CLI is left with one job, the kind
+artifact's `flux push artifact`; the downstream `cluster-toolchain` no longer ships
+it. The same apply adopts a
+cluster first installed by `flux install`, in place.
 
 **cluster-vars + substitution.** Bootstrap writes a `cluster-vars` ConfigMap
 (`source_kind`, `source_name`, `base_domain`, `cluster_name`, `tls_issuer`,
@@ -130,12 +144,12 @@ as the sanctioned pattern for disposable secrets.)
 from ESO, because ESO itself is reconciled _from_ the source they unlock: the Bitwarden
 machine-account token (`ProvisionESOAccessToken`) and a **private source credential**.
 `dctl flux source create --secret-ref` points a source at a Secret created out of band
-(checked to exist first — the flux CLI does not validate the reference, it just blocks on
-readiness until its timeout); `--token` mints it (`AddSource` → `SourceSecretStore`) — an
+(checked to exist first — nothing else validates the reference, and the source would
+just sit unready until the create's readiness timeout); `--token` mints it (`AddSource` → `SourceSecretStore`) — an
 Opaque `username`/`password` Secret for a `GitRepository`, a
 `kubernetes.io/dockerconfigjson` pull secret for an `OCIRepository` (the only shape its
 `secretRef` honours). SSH deploy keys stay
-`--secret-ref`-only: minting one needs a `known_hosts` host-key scan plus an out-of-band
+`--secret-ref`-only (an SSH URL without one is refused): minting one needs a `known_hosts` host-key scan plus an out-of-band
 registration on the forge, which `flux create secret git` already does well. The auth
 flags are **declarative** — `source create` rewrites the whole object, so omitting them
 on a later call strips the credential; pass them every time.

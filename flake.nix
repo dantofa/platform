@@ -201,7 +201,6 @@
               pkgs.kubectl
               pkgs.velero
               pkgs.jq
-              pkgs.fluxcd
             ] ++ (browserTools pkgs);
           };
       });

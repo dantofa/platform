@@ -14,7 +14,6 @@ import (
 
 	"github.com/dantofa/platform"
 	cfclient "github.com/dantofa/platform/internal/clients/cloudflare"
-	fluxclient "github.com/dantofa/platform/internal/clients/flux"
 	"github.com/dantofa/platform/internal/clients/kube"
 	localclient "github.com/dantofa/platform/internal/clients/local"
 	fluxcore "github.com/dantofa/platform/internal/core/flux"
@@ -72,22 +71,6 @@ func newLocalClusterCmd() *cobra.Command {
 	return cluster
 }
 
-// writeTempKubeconfig writes kubeconfig bytes to a private temp file for the
-// flux CLI, returning the path and a cleanup func.
-func writeTempKubeconfig(data []byte) (string, func(), error) {
-	f, err := os.CreateTemp("", "dctl-kubeconfig-*.yaml")
-	if err != nil {
-		return "", nil, err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-		return "", nil, err
-	}
-	_ = f.Close()
-	return f.Name(), func() { _ = os.Remove(f.Name()) }, nil
-}
-
 // backupNamespace is where the local backup stack (SeaweedFS + Velero) runs. It
 // matches the namespace the flux/local manifests target and the reused
 // flux/cluster/velero stack declares.
@@ -134,18 +117,17 @@ func newLocalBootstrapCmd() *cobra.Command {
 			if err != nil {
 				return render.Fail(err)
 			}
-			kubePath, cleanup, err := writeTempKubeconfig([]byte(kubeconfig))
+			kc, err := kube.NewFromKubeconfig([]byte(kubeconfig))
 			if err != nil {
 				return render.Fail(err)
 			}
-			defer cleanup()
 
 			// Publish the platform's flux/ tree first, so the OCIRepository the
 			// bootstrap registers can pull it immediately (no separate `push`).
 			// By default that is the tree embedded in this binary (its own rev),
 			// so it works from any directory; --platform-path overrides it with
 			// a checkout (e.g. uncommitted edits).
-			pushed, err := pushPlatform(ctx, kindClient, fluxclient.New(kubePath), platformPath, artifactName, tag,
+			pushed, err := pushPlatform(ctx, kindClient, kc, platformPath, artifactName, tag,
 				localcore.DefaultRegistryPort)
 			if err != nil {
 				return render.Fail(err)
@@ -155,10 +137,6 @@ func newLocalBootstrapCmd() *cobra.Command {
 			// no local Flux stack has to declare it (the reused flux/cluster/velero
 			// stack stays its sole owner) and the local backup manifests can be
 			// applied into it. Mirrors the DOKS CLI's EnsureNamespace.
-			kc, err := kube.NewFromKubeconfig([]byte(kubeconfig))
-			if err != nil {
-				return render.Fail(err)
-			}
 			if err := kc.EnsureNamespace(ctx, backupNamespace); err != nil {
 				return render.Fail(err)
 			}
@@ -265,7 +243,7 @@ func newLocalBootstrapCmd() *cobra.Command {
 			// zero — the ${...} keys still exist so substitution stays valid and the
 			// cost panels simply read 0.
 			maps.Copy(vars, fluxcore.CostVars(0, 0, 0, 0))
-			res, err := fluxcore.Bootstrap(ctx, fluxclient.New(kubePath), kc, fluxVersion,
+			res, err := fluxcore.Bootstrap(ctx, kc, kc, fluxVersion,
 				fluxcore.SourceSpec{
 					Type: fluxcore.SourceOCI, Name: sourceName, URL: url, Revision: tag, Insecure: true,
 				}, vars, roots)
@@ -283,7 +261,7 @@ func newLocalBootstrapCmd() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&fluxVersion, "flux-version", "", "Flux version to install (default: the bundled flux CLI's version).")
+	f.StringVar(&fluxVersion, "flux-version", fluxcore.DefaultFluxVersion, "Flux distribution version (exact or semver range) for the FluxInstance; must be one the pinned Flux Operator ships.")
 	f.StringVar(&registryName, "registry-name", localcore.DefaultRegistryName, "In-cluster OCI registry name the OCIRepository pulls from.")
 	f.StringVar(&artifactName, "artifact-name", localcore.DefaultArtifactName, "OCI artifact name (matches `push`).")
 	f.StringVar(&platformPath, "platform-path", "",
@@ -402,7 +380,7 @@ func newLocalPushCmd() *cobra.Command {
 			// never the ambient context, which may name an unrelated cluster.
 			// A nil reconciler (no such cluster) skips the reconcile.
 			var rec localcore.SourceReconciler
-			var kubePath string
+			var kc *kube.Client
 			kubeconfig, err := localcore.GetKubeconfig(ctx, client, cluster)
 			var notFound *localcore.LocalClusterNotFoundError
 			switch {
@@ -410,13 +388,11 @@ func newLocalPushCmd() *cobra.Command {
 			case err != nil:
 				return render.Fail(err)
 			default:
-				var cleanup func()
-				kubePath, cleanup, err = writeTempKubeconfig([]byte(kubeconfig))
+				kc, err = kube.NewFromKubeconfig([]byte(kubeconfig))
 				if err != nil {
 					return render.Fail(err)
 				}
-				defer cleanup()
-				rec = fluxclient.New(kubePath)
+				rec = kc
 			}
 
 			var result localcore.PushResult
@@ -442,7 +418,7 @@ func newLocalPushCmd() *cobra.Command {
 				return render.JSON(result)
 			}
 			result.OCIRepository, result.SourceSkipped, err = localcore.RegisterSource(ctx, client,
-				fluxclient.New(kubePath), registryName, name, tag)
+				kc, registryName, name, tag)
 			if err != nil {
 				return render.Fail(err)
 			}

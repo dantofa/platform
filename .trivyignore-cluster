@@ -37,13 +37,11 @@ CVE-2025-62878
 CVE-2026-90711
 
 # brotli-libs (out-of-bounds write in the Brotli decoder, fixed in Alpine
-# brotli 1.2.1-r0) -- fluxcd/kustomize-controller v1.9.x, whose Alpine base
-# predates the fix. Scanned empirically: even the newest 1.9 patch (v1.9.6) is
-# still affected, and only the Flux 2.10 line (v1.10.x) is clean. The controller
-# images come from the pinned `flux` CLI (nixpkgs ships 2.9.x), so the fix arrives
-# with a nixpkgs bump (`just update`) to a 2.10 CLI. The same CVE in
-# chrislusf/seaweedfs is fixed (bumped to 4.51), so only this one remains.
-# Tracked in ROADMAP.md.
+# brotli 1.2.1-r0) -- aquasec/trivy:0.72.0, the built-in Trivy server image the
+# pinned trivy-operator chart (0.34.0) deploys. The Flux controllers that also
+# carried it are clean since Flux 2.10 (Flux Operator), so only this one remains;
+# a trivy-operator chart bump to a newer Trivy should clear it. Tracked in
+# ROADMAP.md.
 CVE-2026-111497
 
 # ca-certificates (RHEL 9 bundle, fixed in 2026.2.92_v9.0.319-90.3.el9_8) --

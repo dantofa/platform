@@ -14,7 +14,8 @@
   schedule: ["before 6am on monday"],
   // Exactly what Renovate manages. The nix flake input is a rolling branch
   // (nixos-unstable), which has no versions to bump, so it stays on the manual
-  // `just update` path and the nix manager is intentionally left out.
+  // `just update` path and the nix manager is intentionally left out. The Flux
+  // controllers do not ride on it: they follow the Flux Operator pin below.
   enabledManagers: ["github-actions", "gomod", "flux", "custom.regex"],
   // Platform images are scanned by the image-security gate, so a fixed chart or
   // image should reach a PR within a day, not wait for the weekly window. Only the
@@ -42,6 +43,16 @@
   // The SeaweedFS cluster image lives in a custom `Seaweed` CRD field, not a
   // HelmRelease, so the flux manager does not see it — match it explicitly.
   customManagers: [
+    // The Flux Operator release dctl bootstrap installs. The Flux controllers it
+    // deploys come from the manifests embedded in that release, so this one pin
+    // moves them too (internal/core/flux/operator.go).
+    {
+      customType: "regex",
+      managerFilePatterns: ["/internal/core/flux/operator\\.go$/"],
+      matchStrings: [
+        "renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+OperatorVersion = \"(?<currentValue>[^\"]+)\"",
+      ],
+    },
     {
       customType: "regex",
       managerFilePatterns: ["/flux/local/seaweedfs/cluster/seaweed\\.yaml$/"],

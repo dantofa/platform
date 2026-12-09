@@ -12,7 +12,6 @@ import (
 
 	cfclient "github.com/dantofa/platform/internal/clients/cloudflare"
 	doclient "github.com/dantofa/platform/internal/clients/digitalocean"
-	fluxclient "github.com/dantofa/platform/internal/clients/flux"
 	"github.com/dantofa/platform/internal/clients/kube"
 	docore "github.com/dantofa/platform/internal/core/digitalocean"
 	"github.com/dantofa/platform/internal/core/edgecert"
@@ -345,8 +344,7 @@ func newClusterBootstrapCmd(token *string) *cobra.Command {
 				}
 			}
 
-			// Fetch the cluster's kubeconfig via the DO token (to a temp file the
-			// flux CLI can consume).
+			// Fetch the cluster's kubeconfig via the DO token.
 			cc, err := doclient.NewClusterClient(*token)
 			if err != nil {
 				return render.Fail(err)
@@ -355,12 +353,7 @@ func newClusterBootstrapCmd(token *string) *cobra.Command {
 			if err != nil {
 				return render.Fail(err)
 			}
-			kubePath, cleanup, err := writeTempKubeconfig([]byte(kubeconfig))
-			if err != nil {
-				return render.Fail(err)
-			}
-			defer cleanup()
-			kc, err := kube.NewFromPath(kubePath)
+			kc, err := kube.NewFromKubeconfig([]byte(kubeconfig))
 			if err != nil {
 				return render.Fail(err)
 			}
@@ -484,7 +477,7 @@ func newClusterBootstrapCmd(token *string) *cobra.Command {
 			if sourceToken == "" {
 				sourceToken = os.Getenv("DCTL_SOURCE_TOKEN")
 			}
-			res, err := fluxcore.Bootstrap(ctx, fluxclient.New(kubePath), kc, fluxVersion,
+			res, err := fluxcore.Bootstrap(ctx, kc, kc, fluxVersion,
 				fluxcore.SourceSpec{
 					Type: st, Name: src, URL: sourceURL, Revision: sourceRevision,
 					SecretRef: sourceSecretRef, Token: sourceToken,
@@ -523,7 +516,7 @@ func newClusterBootstrapCmd(token *string) *cobra.Command {
 			"stored in "+doclient.DefaultDBNamespace+" as "+doclient.DefaultDBSecretName+
 			" for CNPG ObjectStores; separate from the Velero bucket by design.")
 	f.StringVar(&region, "region", "", "Spaces region (defaults to $DIGITALOCEAN_SPACES_REGION / nyc3).")
-	f.StringVar(&fluxVersion, "flux-version", "", "Flux version to install (default: the bundled flux CLI's version).")
+	f.StringVar(&fluxVersion, "flux-version", fluxcore.DefaultFluxVersion, "Flux distribution version (exact or semver range) for the FluxInstance; must be one the pinned Flux Operator ships.")
 	f.StringVar(&sourceType, "source-type", string(fluxcore.DefaultSourceType), `GitOps source type: "oci" or "git".`)
 	f.StringVar(&sourceURL, "source-url", "", "URL of the GitOps source (default: the OCI/git URL for --source-type).")
 	f.StringVar(&sourceRevision, "source-revision", "", `Source revision to track (default: "latest" for oci, "master" for git).`)

@@ -1,8 +1,9 @@
 // Package flux holds the framework-free application logic for composing Flux
 // GitOps on a cluster: installing Flux and registering/removing GitRepository
-// sources and Kustomizations. The flux CLI surface is reached through the
-// Engine interface, satisfied by the clients adapter, so this package imports
-// neither cobra nor a client SDK and is reused by the future operator.
+// sources and Kustomizations. The cluster is reached through the Engine,
+// Applier and OperatorInstaller interfaces, satisfied by the kube adapter, so
+// this package imports neither cobra nor a client SDK and is reused by the
+// future operator.
 package flux
 
 import (
@@ -229,13 +230,15 @@ func (t SourceType) DefaultRevision() string {
 	return DefaultOCIRevision
 }
 
-// Engine is the flux-CLI surface this package depends on, satisfied by the
-// clients adapter. It installs Flux and registers sources; the cluster-vars
-// ConfigMap and reconcile roots go through Applier instead (the flux CLI can't
-// set postBuild.substituteFrom). Create operations are create-or-update
-// (idempotent).
+// Engine registers and removes Flux sources and removes Kustomizations,
+// satisfied by the kube adapter. Installing Flux goes through
+// OperatorInstaller, and the cluster-vars ConfigMap and reconcile roots through
+// Applier. Create operations are create-or-replace (idempotent, and
+// declarative: a field left out on a later call is removed).
 type Engine interface {
-	Install(ctx context.Context, version string) error
+	// SourceReady reports whether a source has reconciled its current spec and is
+	// Ready, with its condition message when it is not.
+	SourceReady(ctx context.Context, typ SourceType, name string) (bool, string, error)
 	CreateGitSource(ctx context.Context, spec SourceSpec) error
 	DeleteGitSource(ctx context.Context, name string) error
 	CreateOCISource(ctx context.Context, spec SourceSpec) error
@@ -262,7 +265,7 @@ type ReconcileRoot struct {
 	Substitute bool
 }
 
-// Applier is the cluster-side surface bootstrap needs beyond the flux CLI:
+// Applier is the cluster-side surface bootstrap needs beyond the Engine:
 // writing the cluster-vars ConfigMap and applying reconcile roots as
 // Kustomization CRs (both create-or-update). Satisfied by the kube adapter.
 type Applier interface {
@@ -292,10 +295,11 @@ type SourceSecretStore interface {
 	ApplyDockerConfigSecret(ctx context.Context, namespace, name string, config []byte) error
 }
 
-// BootstrapApplier is the full cluster-side surface Bootstrap needs: the
-// cluster-vars ConfigMap and reconcile roots, plus the source credential when the
-// platform source is private.
+// BootstrapApplier is the full cluster-side surface Bootstrap needs: the Flux
+// Operator and its FluxInstance, the cluster-vars ConfigMap and reconcile roots,
+// plus the source credential when the platform source is private.
 type BootstrapApplier interface {
+	OperatorInstaller
 	Applier
 	SourceSecretStore
 }
@@ -617,6 +621,12 @@ func (s SourceSpec) BasicAuthUsername() string {
 // Validate rejects source specs whose auth fields cannot be honoured, before
 // anything is written to the cluster.
 func (s SourceSpec) Validate() error {
+	if s.Type == SourceGit && isSSHURL(s.URL) && s.Token == "" && s.SecretRef == "" {
+		return fmt.Errorf("the SSH URL %q needs a deploy key: create one out of band "+
+			"(`flux create secret git <name> --url %s`, which scans the host key and prints "+
+			"the key to register on the forge) and reference it with --secret-ref, "+
+			"or use the HTTPS URL", s.URL, s.URL)
+	}
 	if s.Token == "" {
 		return nil
 	}
@@ -760,6 +770,12 @@ func AddSource(ctx context.Context, e Engine, s SourceSecretStore, spec SourceSp
 			return SourceResult{}, err
 		}
 	}
+	// Wait for the first fetch, so a wrong URL, revision or credential fails the
+	// command rather than surfacing later as a stuck Kustomization.
+	if err := waitReady(ctx, spec.Type.FluxKind()+" "+clusterVarsNamespace+"/"+spec.Name, reconcileTimeout,
+		func(ctx context.Context) (bool, string, error) { return e.SourceReady(ctx, spec.Type, spec.Name) }); err != nil {
+		return SourceResult{}, err
+	}
 	return SourceResult{
 		Source: spec.Name, Kind: spec.Type.FluxKind(), URL: spec.URL,
 		Revision: spec.Revision, SecretRef: spec.SecretRef,
@@ -788,9 +804,9 @@ func mintSourceSecret(ctx context.Context, s SourceSecretStore, spec SourceSpec)
 }
 
 // checkSourceSecret fails fast when --secret-ref names a Secret that is not there.
-// The flux CLI does not validate the reference: it writes the source and then
-// blocks until the object is Ready, so a typo'd name otherwise costs the CLI's
-// full readiness timeout before surfacing as a source-controller error.
+// Nothing else validates the reference: AddSource writes the source and then waits
+// for it to be Ready, so a typo'd name would otherwise cost the full readiness
+// timeout before surfacing as a source-controller error.
 func checkSourceSecret(ctx context.Context, s SourceSecretStore, spec SourceSpec) error {
 	exists, err := s.SecretExists(ctx, clusterVarsNamespace, spec.SecretRef)
 	if err != nil {
@@ -939,8 +955,8 @@ func VerifyKustomizations(ctx context.Context, s KustomizationStatuser, namespac
 //
 // hs, when non-nil, is checked on every poll for a terminally-failed
 // HelmRelease (one that will not self-heal, as opposed to one still
-// progressing) and returns immediately with a TerminalHelmReleaseError the
-// moment one appears -- instead of waiting out the rest of timeout only to
+// progressing) and returns with a TerminalHelmReleaseError once one has stayed
+// failed for terminalGrace -- instead of waiting out the rest of timeout only to
 // report a generic "did not become ready" with the real cause left in Flux's
 // own conditions. Pass nil to skip this (the plain Kustomization-only wait).
 func VerifyKustomizationsWait(ctx context.Context, s KustomizationStatuser, hs HelmReleaseStatuser, namespace string, timeout, interval time.Duration) (statuses []KustomizationStatus, ok bool, err error) {
@@ -950,6 +966,9 @@ func VerifyKustomizationsWait(ctx context.Context, s KustomizationStatuser, hs H
 	// wait: a managed API server closes one now and then, and this loop exists
 	// precisely to outlast conditions that resolve themselves.
 	var lastErr error
+	// terminalSince is when HelmReleases started reporting a terminal failure
+	// without a break; zero while none does.
+	var terminalSince time.Time
 	for {
 		// statuses/ok are only updated on a successful poll, so a blip on the last
 		// one does not erase the report the caller would otherwise have shown.
@@ -968,7 +987,16 @@ func VerifyKustomizationsWait(ctx context.Context, s KustomizationStatuser, hs H
 			return nil, false, err
 		}
 		if hs != nil {
-			if termErr := terminalHelmReleaseErr(ctx, hs, namespace); termErr != nil {
+			// Fail fast only on a failure that stays put: one that clears within
+			// terminalGrace was a passing state, not a verdict.
+			termErr := terminalHelmReleaseErr(ctx, hs, namespace)
+			switch {
+			case termErr == nil:
+				terminalSince = time.Time{}
+			case terminalSince.IsZero():
+				terminalSince = time.Now()
+			}
+			if termErr != nil && time.Since(terminalSince) >= terminalGrace {
 				return statuses, false, termErr
 			}
 		}
@@ -982,6 +1010,15 @@ func VerifyKustomizationsWait(ctx context.Context, s KustomizationStatuser, hs H
 		}
 	}
 }
+
+// terminalGrace is how long a HelmRelease must keep failing terminally before
+// VerifyKustomizationsWait gives up on it. A Flux controller upgrade (a Flux
+// Operator bump, or a cluster's first move onto the operator) restarts
+// source-controller, which does not persist its artifacts: until it rebuilds them,
+// every HelmRelease reports ArtifactFailed ("does not have an artifact") and then
+// recovers by itself -- about two minutes on kind. A real failure still ends the
+// wait long before its timeout.
+var terminalGrace = 3 * time.Minute
 
 // terminalHelmReleaseErr returns the first terminally-failed HelmRelease as an
 // error, or nil if none is found. A read error is swallowed rather than
@@ -1005,7 +1042,8 @@ func terminalHelmReleaseErr(ctx context.Context, hs HelmReleaseStatuser, namespa
 	return nil
 }
 
-// Bootstrap installs Flux, registers the source (oci or git per src.Type), writes
+// Bootstrap installs Flux (through the Flux Operator; version is the
+// FluxInstance distribution version, empty for DefaultFluxVersion), registers the source (oci or git per src.Type), writes
 // the cluster-vars ConfigMap (this cluster's source coordinates merged with the
 // caller's vars, e.g. base_domain/cluster_name), then applies the given reconcile
 // roots as Kustomization CRs in order. Each root's SourceKind/SourceName are
@@ -1018,7 +1056,7 @@ func Bootstrap(ctx context.Context, e Engine, a BootstrapApplier, version string
 	if err := src.Validate(); err != nil {
 		return BootstrapResult{}, err
 	}
-	if err := e.Install(ctx, version); err != nil {
+	if err := InstallFlux(ctx, a, version); err != nil {
 		return BootstrapResult{}, err
 	}
 	if _, err := AddSource(ctx, e, a, src); err != nil {

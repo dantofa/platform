@@ -55,9 +55,13 @@ type fakeReconciler struct {
 	err        error
 }
 
-func (r *fakeReconciler) ReconcileOCISource(_ context.Context, name string) error {
+func (r *fakeReconciler) RequestOCISourceReconcile(_ context.Context, name, _ string) error {
 	r.reconciled = name
 	return r.err
+}
+
+func (r *fakeReconciler) OCISourceReconciled(context.Context, string, string) (bool, string, error) {
+	return true, "", nil
 }
 
 func TestListClustersEmptyIsNonNil(t *testing.T) {
@@ -208,7 +212,10 @@ func TestPushPlatformArtifactPublishesEmbeddedTree(t *testing.T) {
 
 type fakeEngine struct{ created []fluxcore.SourceSpec }
 
-func (e *fakeEngine) Install(context.Context, string) error { return nil }
+func (e *fakeEngine) SourceReady(context.Context, fluxcore.SourceType, string) (bool, string, error) {
+	return true, "", nil
+}
+
 func (e *fakeEngine) CreateGitSource(context.Context, fluxcore.SourceSpec) error {
 	return nil
 }

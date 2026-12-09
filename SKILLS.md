@@ -20,7 +20,8 @@ your task to a section, follow the convention, reuse the primitive.
 
 ## What the platform already provides (never duplicate these)
 
-- **Provisioning**: `dctl` creates DOKS + local (kind) clusters, installs Flux, and
+- **Provisioning**: `dctl` creates DOKS + local (kind) clusters, installs Flux (a
+  Flux Operator-managed `FluxInstance`; never install or upgrade Flux yourself), and
   reconciles the shared base stack.
 - **Base stacks on every cluster**: cert-manager, External Secrets Operator (ESO),
   Velero (cluster backups), Kyverno (+ baseline governance policies), Trivy (image CVE

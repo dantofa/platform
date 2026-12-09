@@ -3,7 +3,8 @@
 `dctl` — the dantofa platform control CLI (and, in time, its operator). An opinionated bootstrapping tool for
 DigitalOcean and local Kubernetes clusters and components.
 
-It deploys a fixed platform toolset via Flux:
+It deploys a fixed platform toolset via Flux, which itself is installed and upgraded by the
+[Flux Operator](https://github.com/controlplaneio-fluxcd/flux-operator) (a `FluxInstance` in `flux-system`):
 
 - **Base components:** cert-manager, External Secrets Operator, Velero, Kyverno, Trivy Operator, CloudNativePG operator + its barman-cloud backup plugin (the operators only — declare your own Postgres `Cluster`), tofu-controller (Terraform/OpenTofu from Git via Flux; the controller only — declare your own `Terraform` objects in a namespace labelled `dantofa.dev/terraform: enabled`).
 - **Governance:** baseline Kyverno policies (`flux/cluster/kyverno-policies/`) enforce restricted Pod Security, required resource requests/limits, and no `:latest` on any namespace labelled `dantofa.dev/tenant` — the opt-in an app takes via the `tenant-namespace/` onboarding template (namespace + quota + limits + isolation NetworkPolicy). Platform components are unaffected (unlabelled).
