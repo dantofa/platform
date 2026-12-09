@@ -1,5 +1,5 @@
 // Package flux holds the `flux` command group: compose GitOps sources and
-// kustomizations on a cluster via the bundled flux CLI. The group is
+// kustomizations on a cluster, written through client-go. The group is
 // provider-agnostic (works on any kubeconfig, kind or DOKS); to target a DOKS
 // cluster, fetch its kubeconfig first with `dctl do cluster connect`.
 package flux
@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	fluxclient "github.com/dantofa/platform/internal/clients/flux"
 	gitclient "github.com/dantofa/platform/internal/clients/git"
 	"github.com/dantofa/platform/internal/clients/kube"
 	fluxcore "github.com/dantofa/platform/internal/core/flux"
@@ -104,18 +103,11 @@ func newSourceCreateCmd(kubeconfig *string) *cobra.Command {
 				Type: st, Name: args[0], URL: url, Revision: revision, Insecure: insecure,
 				SecretRef: secretRef, Token: token, Username: username,
 			}
-			// An authenticated source needs cluster access either way: to mint the
-			// credential, or to check the referenced one is there. An anonymous
-			// source stays a flux-CLI-only operation.
-			var secrets fluxcore.SourceSecretStore
-			if spec.SecretName() != "" {
-				kc, err := kube.NewFromPath(*kubeconfig)
-				if err != nil {
-					return render.Fail(err)
-				}
-				secrets = kc
+			kc, err := kube.NewFromPath(*kubeconfig)
+			if err != nil {
+				return render.Fail(err)
 			}
-			res, err := fluxcore.AddSource(cmd.Context(), fluxclient.New(*kubeconfig), secrets, spec)
+			res, err := fluxcore.AddSource(cmd.Context(), kc, kc, spec)
 			if err != nil {
 				return render.Fail(err)
 			}
@@ -147,7 +139,11 @@ func newSourceDeleteCmd(kubeconfig *string) *cobra.Command {
 			if err != nil {
 				return render.Fail(err)
 			}
-			if err := fluxcore.RemoveSource(cmd.Context(), fluxclient.New(*kubeconfig), st, args[0]); err != nil {
+			kc, err := kube.NewFromPath(*kubeconfig)
+			if err != nil {
+				return render.Fail(err)
+			}
+			if err := fluxcore.RemoveSource(cmd.Context(), kc, st, args[0]); err != nil {
 				return render.Fail(err)
 			}
 			return render.JSON(map[string]string{"deleted_source": args[0]})
@@ -295,7 +291,11 @@ func newKustomizationDeleteCmd(kubeconfig *string) *cobra.Command {
 		Short: "Delete a Kustomization.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := fluxcore.RemoveKustomization(cmd.Context(), fluxclient.New(*kubeconfig), args[0]); err != nil {
+			kc, err := kube.NewFromPath(*kubeconfig)
+			if err != nil {
+				return render.Fail(err)
+			}
+			if err := fluxcore.RemoveKustomization(cmd.Context(), kc, args[0]); err != nil {
 				return render.Fail(err)
 			}
 			return render.JSON(map[string]string{"deleted_kustomization": args[0]})

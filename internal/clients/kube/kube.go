@@ -1,8 +1,8 @@
 // Package kube is a thin client-go adapter for the cluster-side operations the
 // CLI needs: the bootstrap/link writes (create-or-update Secrets and ConfigMaps,
-// ensure a namespace, read a Secret annotation) and reading Flux Kustomization
-// reconciliation status for the verify gate. It carries no cloud-provider
-// knowledge.
+// ensure a namespace, read a Secret annotation), installing Flux through the
+// Flux Operator, and reading Flux Kustomization reconciliation status for the
+// verify gate. It carries no cloud-provider knowledge.
 package kube
 
 import (

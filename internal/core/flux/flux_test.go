@@ -20,6 +20,7 @@ type fakeEngine struct {
 	lastSecret    map[string][]byte // data of the last secret applied
 	secrets       []string          // names of secrets already in flux-system
 	lastRoot      ReconcileRoot     // the last ApplyReconcileRoot argument
+	sourceReady   []readyAnswer     // scripted SourceReady answers (default: ready)
 }
 
 func (f *fakeEngine) record(event string) error {
@@ -30,8 +31,25 @@ func (f *fakeEngine) record(event string) error {
 	return nil
 }
 
-func (f *fakeEngine) Install(_ context.Context, version string) error {
-	return f.record("install:" + version)
+func (f *fakeEngine) SourceReady(context.Context, SourceType, string) (bool, string, error) {
+	if len(f.sourceReady) == 0 {
+		return true, "", nil
+	}
+	return pop(&f.sourceReady)
+}
+
+func (f *fakeEngine) InstallOperator(_ context.Context, _ string) error {
+	return f.record("install-operator")
+}
+
+func (f *fakeEngine) OperatorReady(context.Context) (bool, string, error) { return true, "", nil }
+
+func (f *fakeEngine) ApplyFluxInstance(_ context.Context, inst FluxInstance) error {
+	return f.record("apply-instance:" + inst.Version)
+}
+
+func (f *fakeEngine) FluxInstanceReady(context.Context, string) (bool, string, error) {
+	return true, "", nil
 }
 
 func (f *fakeEngine) CreateGitSource(_ context.Context, spec SourceSpec) error {
@@ -147,9 +165,9 @@ func TestAddSourceThreadsSecretRef(t *testing.T) {
 
 func TestAddSourceRejectsMissingSecretRef(t *testing.T) {
 	e := &fakeEngine{} // no secrets in the cluster
-	// The flux CLI writes the source and then blocks on readiness, so an
-	// unresolvable secretRef costs its full timeout before it surfaces. Reject it
-	// here instead, before anything is written.
+	// AddSource writes the source and then waits for its first fetch, so an
+	// unresolvable secretRef would cost the full timeout before it surfaces.
+	// Reject it here instead, before anything is written.
 	_, err := AddSource(context.Background(), e, e, SourceSpec{
 		Type: SourceGit, Name: "app", URL: "https://github.com/org/app",
 		Revision: "main", SecretRef: "typoed-name",
@@ -280,6 +298,33 @@ func TestAddSourceRejectsTokenOnSSHURL(t *testing.T) {
 	}
 }
 
+func TestAddSourceRejectsSSHURLWithoutKey(t *testing.T) {
+	// dctl does not generate deploy keys: an SSH source with no credential could
+	// never fetch, so it is refused before anything is written.
+	e := &fakeEngine{}
+	_, err := AddSource(context.Background(), e, e, SourceSpec{
+		Type: SourceGit, Name: "app", URL: "git@github.com:org/app.git", Revision: "main",
+	})
+	if err == nil || !strings.Contains(err.Error(), "--secret-ref") {
+		t.Fatalf("expected a pointer at --secret-ref, got %v", err)
+	}
+	if len(e.events) != 0 {
+		t.Errorf("nothing should have been written, got %v", e.events)
+	}
+}
+
+func TestAddSourceWaitsForFirstFetch(t *testing.T) {
+	fastInstallWaits(t, 20*time.Millisecond)
+	// A wrong URL or revision fails the command, carrying the source's own reason.
+	e := &fakeEngine{sourceReady: []readyAnswer{{reason: "failed to checkout and determine revision"}}}
+	_, err := AddSource(context.Background(), e, e, SourceSpec{
+		Type: SourceGit, Name: "app", URL: "https://github.com/org/app", Revision: "nope",
+	})
+	if err == nil || !strings.Contains(err.Error(), "failed to checkout") {
+		t.Fatalf("expected the source's failure, got %v", err)
+	}
+}
+
 func TestAddSourceMintWithoutClusterAccessFails(t *testing.T) {
 	e := &fakeEngine{}
 	if _, err := AddSource(context.Background(), e, nil, SourceSpec{
@@ -341,7 +386,8 @@ func TestBootstrapAuthenticatesPrivateSource(t *testing.T) {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 	want := []string{
-		"install:",
+		"install-operator",
+		"apply-instance:" + DefaultFluxVersion,
 		"apply-secret:flux-system/platform-auth",
 		"create-source:platform:https://github.com/org/private:master:secret=platform-auth",
 		"apply-cfgmap:flux-system/cluster-vars",
@@ -423,7 +469,8 @@ func TestBootstrapOCIOrdersInstallSourceVarsThenRoots(t *testing.T) {
 	}
 	// cluster-vars is written after the source, before the roots that read it.
 	want := []string{
-		"install:",
+		"install-operator",
+		"apply-instance:" + DefaultFluxVersion,
 		"create-oci-source:platform:oci://kind-registry:5000/local:latest",
 		"apply-cfgmap:flux-system/cluster-vars",
 		"apply-root:local-requirements:OCIRepository/platform:" + DefaultLocalSourcePath,
@@ -458,7 +505,8 @@ func TestBootstrapGitRegistersGitSource(t *testing.T) {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 	want := []string{
-		"install:v2.3.0",
+		"install-operator",
+		"apply-instance:v2.3.0",
 		"create-source:platform:" + DefaultSourceURL + ":master",
 		"apply-cfgmap:flux-system/cluster-vars",
 		"apply-root:cluster:GitRepository/platform:" + DefaultSourcePath,
@@ -648,6 +696,7 @@ type fakeHelmReleaseStatuser struct {
 	statuses   []HelmReleaseStatus
 	err        error
 	terminalAt int
+	recoverAt  int // from this call on, report every release healthy (0 = never)
 	calls      int
 }
 
@@ -655,6 +704,9 @@ func (f *fakeHelmReleaseStatuser) HelmReleaseStatuses(context.Context, string) (
 	f.calls++
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.recoverAt > 0 && f.calls >= f.recoverAt {
+		return nil, nil
 	}
 	if f.terminalAt > 0 && f.calls >= f.terminalAt {
 		out := make([]HelmReleaseStatus, len(f.statuses))
@@ -667,7 +719,15 @@ func (f *fakeHelmReleaseStatuser) HelmReleaseStatuses(context.Context, string) (
 	return f.statuses, nil
 }
 
+func withTerminalGrace(t *testing.T, grace time.Duration) {
+	t.Helper()
+	old := terminalGrace
+	terminalGrace = grace
+	t.Cleanup(func() { terminalGrace = old })
+}
+
 func TestVerifyKustomizationsWaitFailsFastOnTerminalHelmRelease(t *testing.T) {
+	withTerminalGrace(t, 0)
 	// The Kustomization itself would wait out the whole timeout (never reports
 	// ready), but the HelmRelease underneath it is already terminal -- the
 	// wait must return immediately with the cause attached, not after 1 minute.
@@ -693,6 +753,52 @@ func TestVerifyKustomizationsWaitFailsFastOnTerminalHelmRelease(t *testing.T) {
 	}
 	if termErr.Name != "cert-manager" || termErr.Reason != "InstallFailed" {
 		t.Errorf("unexpected error contents: %+v", termErr)
+	}
+}
+
+func TestVerifyKustomizationsWaitOutlastsPassingTerminalHelmRelease(t *testing.T) {
+	// A controller upgrade: every HelmRelease reports ArtifactFailed until the
+	// restarted source-controller rebuilds its artifacts, then recovers. Within the
+	// grace window that is not a verdict.
+	withTerminalGrace(t, time.Hour)
+	ks := &fakeKustomizationStatuser{
+		statuses:   []KustomizationStatus{{Name: "cert-manager", Status: "InProgress", Ready: false}},
+		readyAfter: 4,
+	}
+	hs := &fakeHelmReleaseStatuser{
+		statuses: []HelmReleaseStatus{{
+			Namespace: "cert-manager", Name: "cert-manager", Reason: "ArtifactFailed",
+			Message:  "HelmChart 'cert-manager/cert-manager-cert-manager' is not ready: does not have an artifact",
+			Terminal: true,
+		}},
+		recoverAt: 3,
+	}
+	_, ok, err := VerifyKustomizationsWait(context.Background(), ks, hs, "", time.Second, time.Millisecond)
+	if err != nil {
+		t.Fatalf("a failure that cleared within the grace window ended the wait: %v", err)
+	}
+	if !ok {
+		t.Error("expected ok once the Kustomization converged")
+	}
+}
+
+func TestVerifyKustomizationsWaitFailsOnPersistentTerminalHelmRelease(t *testing.T) {
+	// Past the grace window the failure is the verdict, long before the timeout.
+	withTerminalGrace(t, 20*time.Millisecond)
+	ks := &fakeKustomizationStatuser{
+		statuses: []KustomizationStatus{{Name: "cert-manager", Status: "InProgress", Ready: false}},
+	}
+	hs := &fakeHelmReleaseStatuser{statuses: []HelmReleaseStatus{{
+		Namespace: "cert-manager", Name: "cert-manager", Reason: "InstallFailed", Terminal: true,
+	}}}
+	start := time.Now()
+	_, _, err := VerifyKustomizationsWait(context.Background(), ks, hs, "", time.Minute, time.Millisecond)
+	var termErr *TerminalHelmReleaseError
+	if !errors.As(err, &termErr) {
+		t.Fatalf("expected a *TerminalHelmReleaseError, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("expected to fail just after the grace window, took %v", elapsed)
 	}
 }
 
@@ -762,7 +868,7 @@ func TestTerminalHelmReleaseErrorMessage(t *testing.T) {
 
 func TestBootstrapStopsOnInstallFailure(t *testing.T) {
 	sentinel := errors.New("install boom")
-	e := &fakeEngine{failOn: "install:", failErr: sentinel}
+	e := &fakeEngine{failOn: "install-operator", failErr: sentinel}
 	if _, err := Bootstrap(context.Background(), e, e, "",
 		SourceSpec{Type: SourceOCI, Name: "x"}, nil,
 		[]ReconcileRoot{{Name: ClusterRootName, Path: "./flux"}}); !errors.Is(err, sentinel) {

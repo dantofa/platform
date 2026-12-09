@@ -115,7 +115,7 @@ type LocalClusterAPI interface {
 // left to the ambient context: a reconcile against whatever ~/.kube/config
 // currently selects could land on an unrelated (DOKS, prod) cluster.
 type SourceReconciler interface {
-	ReconcileOCISource(ctx context.Context, name string) error
+	fluxcore.OCISourceReconciler
 }
 
 // LocalClusterExistsError is returned when a cluster with the name already exists.
@@ -261,7 +261,7 @@ func pushArtifact(ctx context.Context, client LocalClusterAPI, rec SourceReconci
 		return PushResult{}, err
 	}
 	reconciled := ""
-	if rec != nil && rec.ReconcileOCISource(ctx, name) == nil {
+	if rec != nil && fluxcore.ReconcileOCISource(ctx, rec, name) == nil {
 		reconciled = name
 	}
 	return PushResult{

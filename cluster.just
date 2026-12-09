@@ -965,10 +965,14 @@ cluster-debug:
     exit 0
   fi
   # Flux reconciliation state + failure reasons.
-  flux get all -A >"$out/flux-get-all.txt" 2>&1 || true
-  kubectl get kustomizations,helmreleases,helmrepositories,gitrepositories,ocirepositories \
+  # Every Flux kind, by group-qualified name (bare `providers`/`alerts` can collide
+  # with other operators' CRDs). kubectl rather than `flux get all`, so the module
+  # needs no flux CLI.
+  kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io,gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io,helmrepositories.source.toolkit.fluxcd.io,helmcharts.source.toolkit.fluxcd.io,buckets.source.toolkit.fluxcd.io,imagerepositories.image.toolkit.fluxcd.io,imagepolicies.image.toolkit.fluxcd.io,imageupdateautomations.image.toolkit.fluxcd.io,alerts.notification.toolkit.fluxcd.io,providers.notification.toolkit.fluxcd.io,receivers.notification.toolkit.fluxcd.io \
     -A -o wide >"$out/flux-resources.txt" 2>&1 || true
   kubectl describe kustomizations,helmreleases -A >"$out/flux-describe.txt" 2>&1 || true
+  # The Flux install itself: the operator's FluxInstance (version, components, Ready).
+  kubectl get fluxinstances -A -o yaml >"$out/flux-instance.yaml" 2>&1 || true
   # Secrets plumbing (ESO / cert-manager) - a common bootstrap failure point.
   kubectl get externalsecrets,clustersecretstores,clusterissuers,certificates \
     -A -o wide >"$out/secrets-resources.txt" 2>&1 || true

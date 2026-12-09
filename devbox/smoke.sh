@@ -5,7 +5,7 @@
 set -euo pipefail
 
 echo "--- toolchain on PATH (from the plugin's packages) ---"
-for t in dctl kubectl velero flux jq just; do
+for t in dctl kubectl velero jq just; do
   command -v "$t" >/dev/null || { echo "MISSING: $t"; exit 1; }
   echo "  ok $t"
 done

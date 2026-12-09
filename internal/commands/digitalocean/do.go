@@ -66,19 +66,3 @@ func kubeClient(ctx context.Context, cluster, kubeconfigPath, token string) (*ku
 	}
 	return kube.NewFromPath(kubeconfigPath)
 }
-
-// writeTempKubeconfig writes kubeconfig bytes to a private temp file for tools
-// (the flux CLI) that need a path, returning the path and a cleanup func.
-func writeTempKubeconfig(data []byte) (string, func(), error) {
-	f, err := os.CreateTemp("", "dctl-kubeconfig-*.yaml")
-	if err != nil {
-		return "", nil, err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-		return "", nil, err
-	}
-	_ = f.Close()
-	return f.Name(), func() { _ = os.Remove(f.Name()) }, nil
-}
