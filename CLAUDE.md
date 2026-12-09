@@ -319,6 +319,7 @@ edits, and never click the settings in the UI (the JSON wins).
 ## Before you finish
 
 Run `just lint` and `just test` (or `pre-commit run --all-files`) and make sure
-they pass. If you changed Go deps, run `go mod tidy` and `just vendor-hash` to
-recompute the flake `vendorHash` — CI builds the package and will fail on a stale
-hash.
+they pass. If you changed Go deps — or imported a package not used before, even one from a
+module already in `go.mod` (the vendor tree holds only imported packages) — run
+`go mod tidy` and `just vendor-hash` to recompute the flake `vendorHash`; CI builds
+the package and will fail on a stale hash.

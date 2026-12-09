@@ -78,8 +78,10 @@
           inherit version;
           src = ./.;
           # Recomputed automatically by `just vendor-hash` (which `just update`
-          # runs); run that standalone after any other go.sum change.
-          vendorHash = "sha256-qDGo52n8JSz6PsJWvqTtisOWxB7QTt0mxqxD9+Z/8Dc=";
+          # runs); run that standalone after any other go.sum change, and after
+          # importing a package not used before -- even from a module already in
+          # go.mod: the vendor tree holds only imported packages.
+          vendorHash = "sha256-BmhFCi/XJqv9T/XDsSxb3obId6kSvBvSSEEqN3dwMdM=";
 
           subPackages = [ "cmd/dctl" ];
           env.CGO_ENABLED = "0";
