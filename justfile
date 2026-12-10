@@ -21,7 +21,7 @@ build:
   # CGO_ENABLED=0 matches the flake package: a static binary with no libc link,
   # so dist/dctl behaves identically to the shipped artifact. Go's build cache
   # makes this incremental (unlike the hermetic `nix build`).
-  CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/dantofa/platform/internal/version.Version=$version" -o dist/dctl ./cmd/dctl
+  CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/dantofa/platform/internal/version.Version=$version -X github.com/dantofa/platform/internal/version.KubernetesVersion=${KIND_K8S_VERSION:-}" -o dist/dctl ./cmd/dctl
 
 # Publish the flux/ GitOps tree as an OCI artifact to a registry (CI publishes it
 # to ghcr.io on merge to master; `dctl {do} cluster bootstrap` pulls it by
@@ -125,8 +125,11 @@ vendor-hash:
   set -euo pipefail
   fake="sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
   sed -i "s|vendorHash = \"sha256-[^\"]*\";|vendorHash = \"$fake\";|" flake.nix
-  got="$(nix build .#default 2>&1 | sed -n 's|.*got:[[:space:]]*\(sha256-[A-Za-z0-9+/=]*\).*|\1|p' | head -1 || true)"
+  out="$(nix build .#default 2>&1 || true)"
+  got="$(sed -n 's|.*got:[[:space:]]*\(sha256-[A-Za-z0-9+/=]*\).*|\1|p' <<<"$out" | head -1)"
   if [ -z "$got" ]; then
+    # Not a hash mismatch, so the build failed for another reason -- show it.
+    echo "$out" >&2
     echo "error: could not determine vendorHash from nix build output" >&2
     exit 1
   fi

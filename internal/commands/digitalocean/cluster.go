@@ -18,6 +18,7 @@ import (
 	fluxcore "github.com/dantofa/platform/internal/core/flux"
 	teardowncore "github.com/dantofa/platform/internal/core/teardown"
 	"github.com/dantofa/platform/internal/render"
+	platformversion "github.com/dantofa/platform/internal/version"
 )
 
 // Teardown drain bounds: how long to wait for the ingress controller to remove
@@ -103,7 +104,14 @@ func newClusterCreateCmd(token *string) *cobra.Command {
 				return render.Fail(err)
 			}
 			pool := docore.BuildNodePool("system", poolSize, poolCount, poolMin, poolMax)
-			spec := docore.BuildCreateSpec(name, region, version, pool, tags, ha)
+			slug, warning, err := docore.ResolveVersion(cmd.Context(), client, version, platformversion.KubernetesVersion)
+			if err != nil {
+				return render.Fail(err)
+			}
+			if warning != "" {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", warning)
+			}
+			spec := docore.BuildCreateSpec(name, region, slug, pool, tags, ha)
 			result, err := docore.CreateCluster(cmd.Context(), client, spec)
 			if err != nil {
 				return render.Fail(err)
@@ -122,7 +130,9 @@ func newClusterCreateCmd(token *string) *cobra.Command {
 	f.StringVar(&name, "name", "", "Cluster name.")
 	_ = cmd.MarkFlagRequired("name")
 	f.StringVar(&region, "region", "nyc3", "Region slug, e.g. nyc3.")
-	f.StringVar(&version, "version", "latest", `Kubernetes version slug, or "latest".`)
+	f.StringVar(&version, "version", "", `Kubernetes version: a slug, "latest", or e.g. v1.37.0 (newest matching minor). `+
+		`Defaults to the minor a local kind cluster runs when this build is stamped with it `+
+		`(falling back to DigitalOcean's newest, with a warning, if it lacks that minor), else "latest".`)
 	f.StringVar(&poolSize, "node-pool-size", "s-2vcpu-4gb", "Primary node pool droplet size slug.")
 	f.IntVar(&poolCount, "node-pool-count", 2, "Initial node count.")
 	f.IntVar(&poolMin, "node-pool-min", 2, "Minimum nodes (autoscaling).")
