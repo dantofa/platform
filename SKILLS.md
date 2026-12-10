@@ -27,7 +27,8 @@ your task to a section, follow the convention, reuse the primitive.
   Velero (cluster backups), Kyverno (+ baseline governance policies), Trivy (image CVE
   scanning + gate), prometheus-operator CRDs, an always-on local Prometheus (metrics),
   local Loki (logs), local Tempo (traces), Grafana Alloy collectors, a cost-exporter,
-  the CloudNativePG operator (see "Postgres"), and tofu-controller (see "Terraform").
+  the CloudNativePG operator (see "Postgres"), tofu-controller (see "Terraform"), and
+  the Gateway API CRDs (see "Gateway API").
 - **Ingress**: Cloudflare Tunnel (DOKS default) or Traefik + external-dns behind a DO
   LoadBalancer (`--dolb`); a local-only Traefik on kind, published on the host's real
   `:80`/`:443`.
@@ -229,6 +230,18 @@ spec:
                 port:
                   number: 80
 ```
+
+### Gateway API
+
+The platform ships the **Gateway API CRDs** (standard channel, pinned in
+`flux/cluster/gateway-api-crds.yaml`) — the CRDs only. Do not install them yourself (no
+vendored `standard-install.yaml`, no chart's `installCRDs`): they are cluster-scoped, so a
+second copy collides, and the bundled `safe-upgrades` admission policy rejects any copy
+older than the platform's pin or from the experimental channel. Ship your Gateway API
+implementation (e.g. agentgateway) and declare your own `GatewayClass`/`Gateway`/`HTTPRoute`
+in your own reconcile root, with `dependsOn: [{name: gateway-api-crds, namespace:
+flux-system}]` so it reconciles once the CRDs are established. The platform's own ingress
+stays Ingress-only (above); plain Ingress remains the default for app routing.
 
 ## Flux GitOps conventions
 
