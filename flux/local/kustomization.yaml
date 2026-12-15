@@ -9,8 +9,14 @@
 # rather than the ${source_kind} the shared tree uses. The velero namespace is
 # created imperatively by `dctl local cluster bootstrap`. Nested Kustomizations
 # are ordered via dependsOn: seaweedfs-operator -> seaweedfs-cluster (backend).
+#
+# Also installs the Gateway API CRDs, which only kind needs: DOKS ships and owns
+# them (a ValidatingAdmissionPolicy rejects any other writer), so they must not be
+# in the shared ./flux/cluster tree. Their GitRepository is its own source, not
+# the OCI artifact.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - seaweedfs
   - backup.yaml
+  - gateway-api-crds.yaml
