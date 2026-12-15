@@ -372,3 +372,16 @@ func toCoreCluster(cl *godo.KubernetesCluster) core.Cluster {
 	}
 	return out
 }
+
+// KubernetesVersions lists the version slugs DigitalOcean currently offers.
+func (c *ClusterClient) KubernetesVersions(ctx context.Context) ([]string, error) {
+	opts, _, err := c.godo.Kubernetes.GetOptions(ctx)
+	if err != nil {
+		return nil, apiError(err)
+	}
+	slugs := make([]string, 0, len(opts.Versions))
+	for _, v := range opts.Versions {
+		slugs = append(slugs, v.Slug)
+	}
+	return slugs, nil
+}

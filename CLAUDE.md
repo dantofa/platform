@@ -233,7 +233,7 @@ printed hint, and cover create / idempotent / existing-untouched in
 
 ## Conventions & constraints
 
-- **Requires Go 1.26.**
+- **Requires Go 1.27.**
 - **`just sast` is security-scoped** (`govulncheck`). Quality checks (dead code,
   style) live in `just lint`.
 - **Cluster calls ride out transient failures** (`internal/core/retry`). A managed

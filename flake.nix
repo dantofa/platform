@@ -81,7 +81,7 @@
           # runs); run that standalone after any other go.sum change, and after
           # importing a package not used before -- even from a module already in
           # go.mod: the vendor tree holds only imported packages.
-          vendorHash = "sha256-BmhFCi/XJqv9T/XDsSxb3obId6kSvBvSSEEqN3dwMdM=";
+          vendorHash = "sha256-T2ZyxpJko6Hj5Fcux3PIbYMw8/ffhZMoTWLEr+YThaY=";
 
           subPackages = [ "cmd/dctl" ];
           env.CGO_ENABLED = "0";
@@ -93,6 +93,17 @@
             "-w"
             "-X github.com/dantofa/platform/internal/version.Version=${version}"
           ];
+
+          # Stamp the Kubernetes version a local cluster runs: the default node
+          # image of the kind bundled below, read from its source, so DOKS
+          # clusters default to the same minor and a `nix flake update` that
+          # moves kind moves both. Fails the build if kind's layout changes.
+          preBuild = ''
+            k8s="$(sed -nE 's|.*kindest/node:(v[0-9]+\.[0-9]+\.[0-9]+).*|\1|p' \
+              ${pkgs.kind.src}/pkg/apis/config/defaults/image.go | head -n1)"
+            [ -n "$k8s" ] || { echo "cannot find kind's default node image" >&2; exit 1; }
+            ldflags+=("-X github.com/dantofa/platform/internal/version.KubernetesVersion=$k8s")
+          '';
 
           # Wrap dctl so kind/flux/docker/git travel in its runtime closure —
           # that is what spares Nix consumers a separate tool install.
@@ -274,6 +285,11 @@
             PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
             PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
             shellHook = ''
+              # The Kubernetes version of the bundled kind's default node image
+              # (same extraction as the package's preBuild), for `just build`'s
+              # stamp. `go run` stays unstamped, so DOKS defaults to "latest".
+              export KIND_K8S_VERSION="$(sed -nE 's|.*kindest/node:(v[0-9]+\.[0-9]+\.[0-9]+).*|\1|p' \
+                ${pkgs.kind.src}/pkg/apis/config/defaults/image.go | head -n1)"
               # Put `just build` output on PATH so the fast, cache-backed local
               # build is callable as `dctl` (the intended entrypoint) without a
               # from-scratch `nix run .#default`. The runtime CLIs the package

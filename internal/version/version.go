@@ -9,3 +9,10 @@ package version
 // The flake stamps it with a source-derived CalVer value (<YYYY.MM.DD>+g<rev>,
 // with a -dirty suffix on an unclean tree).
 var Version = "dev"
+
+// KubernetesVersion is the Kubernetes version a local (kind) cluster runs, e.g.
+// "v1.37.0": the default node image of the kind this build bundles. The flake
+// stamps it from that kind's source, so a `nix flake update` that moves kind
+// moves this too; DOKS clusters default to the same minor (see
+// digitalocean.ResolveVersion). Empty when unstamped (plain `go build`).
+var KubernetesVersion = ""
