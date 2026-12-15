@@ -34,6 +34,10 @@ jobs:
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        with:
+          # Pinned: v3.25.0 (2026-12-10) breaks cache-nix-action v7's store-db merge
+          # ("table ValidPaths has 9 columns but 10 values were supplied").
+          source-tag: v3.24.5
 
       - name: Cache Nix store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7

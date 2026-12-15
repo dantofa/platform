@@ -233,15 +233,17 @@ spec:
 
 ### Gateway API
 
-The platform ships the **Gateway API CRDs** (standard channel, pinned in
-`flux/cluster/gateway-api-crds.yaml`) — the CRDs only. Do not install them yourself (no
-vendored `standard-install.yaml`, no chart's `installCRDs`): they are cluster-scoped, so a
-second copy collides, and the bundled `safe-upgrades` admission policy rejects any copy
-older than the platform's pin or from the experimental channel. Ship your Gateway API
-implementation (e.g. agentgateway) and declare your own `GatewayClass`/`Gateway`/`HTTPRoute`
-in your own reconcile root, with `dependsOn: [{name: gateway-api-crds, namespace:
-flux-system}]` so it reconciles once the CRDs are established. The platform's own ingress
-stays Ingress-only (above); plain Ingress remains the default for app routing.
+The **Gateway API CRDs** (standard channel) are the cluster's, never yours: on **DOKS**
+DigitalOcean installs and manages them (an admission policy rejects any other writer), and
+on **kind** the platform installs them (pinned in `flux/local/gateway-api-crds.yaml`, the
+`gateway-api-crds` Kustomization in `flux-system`). Either way, do not install them yourself
+(no vendored `standard-install.yaml`, no chart's `installCRDs`): they are cluster-scoped, so
+a second copy collides. Ship your Gateway API implementation (e.g. agentgateway) and declare
+your own `GatewayClass`/`Gateway`/`HTTPRoute` in your own reconcile root. The CRDs already
+exist on DOKS, so do not `dependsOn` `gateway-api-crds` there (the Kustomization does not
+exist on DOKS and the root would never become Ready); on kind that `dependsOn` makes it
+reconcile once the CRDs are established. The platform's own ingress stays Ingress-only
+(above); plain Ingress remains the default for app routing.
 
 ## Flux GitOps conventions
 

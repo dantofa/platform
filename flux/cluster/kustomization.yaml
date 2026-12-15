@@ -20,7 +20,6 @@ resources:
   - cloudnative-pg-barman.yaml
   - cnpg-backup-destination.yaml
   - prometheus-operator-crds.yaml
-  - gateway-api-crds.yaml
   - prometheus.yaml
   - loki.yaml
   - tempo.yaml
