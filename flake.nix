@@ -269,6 +269,9 @@
               # velero CLI for the backup-verification integration checks (CI
               # only; dctl never shells out to it, so it is not a runtimeTool).
               pkgs.velero
+              # kyverno CLI for the offline policy tests (`just test-policies`);
+              # its minor tracks the in-cluster Kyverno (flux/cluster/kyverno).
+              pkgs.kyverno
             ];
             # Claude configuration
             CLAUDE_CONFIG_DIR = ".claude";

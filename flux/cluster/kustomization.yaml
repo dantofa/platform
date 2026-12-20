@@ -27,3 +27,5 @@ resources:
   - cost-exporter.yaml
   - tofu-controller.yaml
   - tofu-controller-policies.yaml
+  - kro-policies.yaml
+  - kro.yaml

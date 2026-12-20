@@ -1,0 +1,11 @@
+---
+# kro publishes its chart only as an OCI artifact (no index.yaml repository).
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: kro
+  namespace: kro-system
+spec:
+  type: oci
+  interval: 1h
+  url: oci://registry.k8s.io/kro/charts

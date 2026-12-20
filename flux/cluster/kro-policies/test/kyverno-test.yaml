@@ -1,0 +1,35 @@
+---
+# Offline cases for kro-aggregated-role-bounds, run by `just test-policies`
+# (`kyverno test`). Not part of the kro-policies Kustomization: Flux applies only
+# what ../kustomization.yaml lists. That the policy is actually enforcing on a
+# cluster is `just cluster verify kro`.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: kro-aggregated-role-bounds
+policies:
+  - ../kro-aggregated-role-bounds.yaml
+resources:
+  - resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: kro-aggregated-role-bounds
+    kind: ClusterRole
+    resources:
+      - auth-shaped
+      - non-resource-urls
+    result: pass
+  - isValidatingPolicy: true
+    policy: kro-aggregated-role-bounds
+    kind: ClusterRole
+    resources:
+      - verb-escalate
+      - verb-bind
+      - verb-impersonate
+      - verb-wildcard
+      - group-rbac
+      - group-wildcard
+      - resource-wildcard
+      - subresource-wildcard
+      - own-aggregation-rule
+    result: fail

@@ -161,7 +161,7 @@ Dependencies are split by purpose:
 - **Generic, language-agnostic dev tools live in the flake dev shell**
   (`devShells.default` in `flake.nix`) — the Go toolchain (`go`, `gopls`,
   `golangci-lint`, `gofumpt`, `govulncheck`) plus `just`, `actionlint`,
-  `yamllint`, `shellcheck`, `gh`, `pre-commit`, `kubectl`, `bws`, `velero`, and
+  `yamllint`, `shellcheck`, `gh`, `pre-commit`, `kubectl`, `bws`, `velero`, `kyverno`, and
   the runtime CLIs (`kind`, `flux`, `docker`, `git`). All from the **same pinned
   nixpkgs as the package** (one resolver, one lockfile), and what CI uses too via
   `nix develop --command`. Enter with `nix develop` (or `direnv`). The runtime
@@ -179,7 +179,8 @@ The justfile is the single source of truth for how tools are invoked (CI and
 pre-commit both delegate to it):
 
 - `just run [args]` — `go run ./cmd/dctl`.
-- `just test [args]` — `go test ./...`.
+- `just test [args]` — `go test ./...`, after `just test-policies` (`kyverno test`
+  over every `kyverno-test.yaml` under `flux/`, the offline Kyverno policy cases).
 - `just build` — `go build` into `dist/dctl`, ldflags-stamping the source-derived
   version. CI's `build` workflow runs this and smoke-tests the binary.
 - `just lint` — `gofumpt` (format check) + `go vet` + `golangci-lint` +
@@ -196,8 +197,8 @@ and pre-commit pick it up automatically.
 
 Cluster-ops recipes live in `cluster.just` (imported by the justfile) under one
 namespace — `just cluster debug` (state snapshot), `just cluster verify
-backup|restore|db-backup|image-scan` (platform-infra checks, `db-backup` being the
-CNPG archive/recover drill), `just cluster local
+backup|restore|db-backup|kro|image-scan` (platform-infra checks, `db-backup` being the
+CNPG archive/recover drill, `kro` the aggregation-guard check), `just cluster local
 create|verify|delete|test` (kind lifecycle) — via nested dispatchers that extend
 the `local {{action}}` / `github {{action}}` pattern. It is **shared with
 downstream projects**: the flake exposes it as `packages.cluster-just` (and the

@@ -140,6 +140,12 @@ jobs:
           TF_E2E_KEEP: "true"
         run: nix develop --command just cluster verify terraform
 
+      # kro layer: the guard on ClusterRoles aggregated into kro's controller is
+      # enforcing (a consumer-shaped role admitted, escalation/wildcard ones
+      # denied), and the kro-policies -> kro ordering downstreams rely on held.
+      - name: Verify kro aggregation guard
+        run: nix develop --command just cluster verify kro
+
       # Image security gate: fail on unsuppressed CRITICAL CVEs in the platform
       # images we deploy (trivy-operator VulnerabilityReports vs
       # .trivyignore-cluster). Placed last so trivy-operator has had the whole

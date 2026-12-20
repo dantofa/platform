@@ -2,7 +2,7 @@
 # downstream projects, under one namespace: `just cluster <area> <action>`.
 #
 #   just cluster debug                              # snapshot cluster + Flux state
-#   just cluster verify backup|restore|db-backup|image-scan  # verify platform infra
+#   just cluster verify backup|restore|db-backup|kro|image-scan  # verify platform infra
 #   just cluster local  create|verify|delete|test   # kind cluster lifecycle
 #   just cluster local  ca                          # export the local TLS trust anchor
 #   just cluster doks   create|bootstrap|connect|delete|list  # DOKS cluster lifecycle
@@ -587,6 +587,111 @@ cluster-verify-terraform:
     echo "ok: left terraform ${ns}/e2e-keep for the teardown drain"
   fi
   echo "TERRAFORM GATE PASSED"
+
+# Integration check for the kro layer: the guard on what may be aggregated into
+# kro's controller is ENFORCING, not merely applied (`kyverno test` covers the
+# policy's logic offline; this covers its deployment). Asserts:
+#   - the kro-policies and kro Kustomizations are Ready, i.e. the ordering a
+#     downstream's `dependsOn: kro` relies on held
+#   - the chart's own aggregated role (kro:controller:static) was admitted
+#   - the ValidatingAdmissionPolicy Kyverno generates from the policy exists, with
+#     its binding: the API server enforces it, outside Kyverno's resourceFilters
+#   - an aggregated ClusterRole shaped like a real consumer's is admitted, and one
+#     per denied class (verb, RBAC group, wildcard resource, own aggregationRule)
+#     is rejected by the platform policy -- plus one named after a Kyverno
+#     controller role, which Kyverno's own webhook would skip
+# Server-side dry-runs only: nothing is created. Config: ${KUBECONFIG:-.kubeconfig},
+# ${KRO_TIMEOUT:-300s}.
+cluster-verify-kro:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  export KUBECONFIG="${KUBECONFIG:-.kubeconfig}"
+  timeout="${KRO_TIMEOUT:-300s}"
+  kubectl -n flux-system wait --for=condition=Ready \
+    kustomization/kro-policies kustomization/kro --timeout="$timeout"
+  kubectl get clusterrole kro:controller:static >/dev/null
+  echo "ok: kro-policies and kro Ready, chart role kro:controller:static admitted"
+  kubectl get validatingadmissionpolicy vpol-kro-aggregated-role-bounds >/dev/null
+  kubectl get validatingadmissionpolicybinding vpol-kro-aggregated-role-bounds-binding >/dev/null
+  echo "ok: generated ValidatingAdmissionPolicy and binding present"
+
+  # role <name> <rule line>... -- an aggregated ClusterRole on stdout, named
+  # kro-verify-<name> unless <name> contains a colon (then used as is); each further
+  # argument is one line under `rules:` (or, for `aggregationRule`, the whole tail).
+  role() {
+    local name="$1"; shift
+    [[ "$name" == *:* ]] || name="kro-verify-${name}"
+    printf '%s\n' \
+      "apiVersion: rbac.authorization.k8s.io/v1" \
+      "kind: ClusterRole" \
+      "metadata:" \
+      "  name: ${name}" \
+      "  labels:" \
+      "    rbac.kro.run/aggregate-to-controller: \"true\"" \
+      "$@"
+  }
+  # expect_denied <description> -- reads a manifest on stdin
+  expect_denied() {
+    local out
+    if out="$(kubectl apply --dry-run=server -f - 2>&1)"; then
+      echo "KRO GATE FAILED: $1 was admitted" >&2
+      exit 1
+    fi
+    if ! grep -q "is aggregated into kro" <<<"$out"; then
+      echo "KRO GATE FAILED: $1 was rejected, but not by the platform policy:" >&2
+      echo "$out" >&2
+      exit 1
+    fi
+    echo "ok: $1 denied"
+  }
+
+  role allowed \
+    "rules:" \
+    "  - apiGroups: [infra.contrib.fluxcd.io]" \
+    "    resources: [terraforms]" \
+    "    verbs: [get, list, watch, create, update, patch, delete]" \
+    "  - apiGroups: ['']" \
+    "    resources: [secrets]" \
+    "    verbs: [get, list, watch, create, update, patch, delete]" \
+    "  - apiGroups: [networking.k8s.io]" \
+    "    resources: [ingresses]" \
+    "    verbs: [get, list, watch]" \
+    | kubectl apply --dry-run=server -f - >/dev/null
+  echo "ok: a consumer-shaped aggregated role admitted"
+
+  role escalate \
+    "rules:" \
+    "  - apiGroups: ['']" \
+    "    resources: [secrets]" \
+    "    verbs: [get, escalate]" \
+    | expect_denied "the escalate verb"
+  role rbac \
+    "rules:" \
+    "  - apiGroups: [rbac.authorization.k8s.io]" \
+    "    resources: [clusterrolebindings]" \
+    "    verbs: [create]" \
+    | expect_denied "the RBAC API group"
+  role wildcard \
+    "rules:" \
+    "  - apiGroups: [apps]" \
+    "    resources: ['*']" \
+    "    verbs: [get]" \
+    | expect_denied "a wildcard resource"
+  # Kyverno's webhook skips this name (its resourceFilters); the generated
+  # ValidatingAdmissionPolicy must not.
+  role kyverno:reports-controller:additional \
+    "rules:" \
+    "  - apiGroups: ['']" \
+    "    resources: [configmaps]" \
+    "    verbs: ['*']" \
+    | expect_denied "a role named after a Kyverno controller role"
+  role aggregating \
+    "aggregationRule:" \
+    "  clusterRoleSelectors:" \
+    "    - matchLabels:" \
+    "        rbac.authorization.k8s.io/aggregate-to-admin: \"true\"" \
+    | expect_denied "an aggregationRule of its own"
+  echo "KRO GATE PASSED"
 
 # Image security gate: fail if a PLATFORM image (one we deploy) carries a CRITICAL
 # vulnerability not accepted in the merged ignore list. DOKS-managed namespaces

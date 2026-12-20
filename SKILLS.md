@@ -27,8 +27,8 @@ your task to a section, follow the convention, reuse the primitive.
   Velero (cluster backups), Kyverno (+ baseline governance policies), Trivy (image CVE
   scanning + gate), prometheus-operator CRDs, an always-on local Prometheus (metrics),
   local Loki (logs), local Tempo (traces), Grafana Alloy collectors, a cost-exporter,
-  the CloudNativePG operator (see "Postgres"), tofu-controller (see "Terraform"), and
-  the Gateway API CRDs (see "Gateway API").
+  the CloudNativePG operator (see "Postgres"), tofu-controller (see "Terraform"), kro
+  (see "Composite APIs (kro)"), and the Gateway API CRDs (see "Gateway API").
 - **Ingress**: Cloudflare Tunnel (DOKS default) or Traefik + external-dns behind a DO
   LoadBalancer (`--dolb`); a local-only Traefik on kind, published on the host's real
   `:80`/`:443`.
@@ -779,6 +779,76 @@ things to know:
 
 `just cluster verify terraform` is the platform's own end-to-end check of all of the
 above.
+
+## Composite APIs (kro)
+
+The platform ships **kro** (Kube Resource Orchestrator) in `kro-system`. It is the
+controller only. Do not install it yourself: it registers cluster-scoped CRDs, so a
+second copy collides. Declare your own `ResourceGraphDefinition`s (`kro.run/v1alpha1`)
+in your reconcile root and add `dependsOn: [{name: kro, namespace: flux-system}]`. That
+name is stable. Once `kro` is Ready, the controller is serving, the RGD CRD is
+established, and the guard on aggregated ClusterRoles (below) is enforcing.
+
+**When to use it.** To give your app a single higher-level API (e.g. a `WebApp` kind that
+expands to a Deployment, Service, HTTPRoute and ExternalSecret) when the same bundle is
+stamped out more than once. A one-off set of manifests stays plain manifests (or a
+Kustomize base); an RGD adds a generated CRD and a controller in the loop.
+
+**Grant kro what your RGDs manage.** kro runs in `aggregation` RBAC mode: out of the box
+it can manage only its own resources. kro applies an RGD's resources under its own
+ServiceAccount, so ship a ClusterRole labelled
+`rbac.kro.run/aggregate-to-controller: "true"` alongside your RGDs, listing exactly the
+kinds and verbs they use (`get`, `list`, `watch` for anything read, plus `create`,
+`update`, `patch`, `delete` for anything written). Without it, instances stay unready
+with `forbidden` errors in their status. Every RGD on the cluster shares kro's identity,
+so whatever you grant there, every RGD gets.
+
+**What that ClusterRole may not grant.** The `kro-aggregated-role-bounds` Kyverno policy
+denies an aggregated ClusterRole that has any of:
+- the verbs `escalate`, `bind`, `impersonate` or `*`;
+- the `rbac.authorization.k8s.io` API group, or the `*` group (which includes it);
+- a resource containing `*` (`*`, `*/scale`, `pods/*`);
+- an `aggregationRule` of its own. Its rules would be filled in from other roles and
+  bypass the checks above.
+
+The denial names the offending entries. List verbs explicitly: full access is
+`[get, list, watch, create, update, patch, delete]`, never `*`. The API server enforces the
+policy itself (Kyverno generates a native ValidatingAdmissionPolicy from it), so there
+is no role name or Kyverno outage that bypasses it. The policy cannot judge everything else, such as
+Secrets cluster-wide, `serviceaccounts/token`, or pods, so keep the grant to what your RGDs
+need.
+
+**Who may create instances.** RGDs are cluster-scoped, so they come from your reconcile
+root (Flux), not from namespace users. The CRD kro generates for an RGD is a new kind that
+no built-in role covers; bind its verbs to whoever should create instances.
+
+**Instances in tenant namespaces** are checked by the tenant baseline like any other
+object: the resources your RGD templates must meet restricted Pod Security, set requests
+and limits, and avoid `:latest`.
+
+**Writing definitions.** Behaviour of kro 0.10 that is easy to trip over:
+- **Typed expressions only.** kro type-checks every expression against the referenced
+  kinds' OpenAPI schemas. Untyped fields, such as a HelmRelease's `.spec.values` or
+  anything marked `x-kubernetes-preserve-unknown-fields`, can't be referenced. Read typed
+  fields instead, like an Ingress host or a Kustomization's `postBuild.substitute`.
+- **Writing Secrets.** Secret `data` read through an `externalRef` comes back as bytes. The
+  type checker requires bytes in a template's `data`, but at runtime kro refuses to emit
+  them. Write `stringData` with `${string(ref.data.key)}` instead.
+- **Reserved ids.** `root` is reserved as a resource id; there may be others.
+- **Failed definition updates are silent.** If an expression in an updated definition
+  fails to compile, the definition's `Ready` goes `False`, but instances keep running the
+  last good revision and their status keeps showing old errors. Gate on the
+  definition's own `Ready` condition, not just the instances'.
+- **Cross-namespace targets are fine.** Templates may set `metadata.namespace` to another
+  namespace. kro tracks ownership with ApplySet labels rather than ownerReferences, and
+  respects deletion order and finalizers. Derive names from the instance's namespace and
+  name with a collision-proof scheme, such as a hash or a separator instance names can't
+  contain. Otherwise the first instance to claim a name keeps it, and later instances
+  that want the same name fail, because kro blocks the takeover.
+- **The `Graph` kind isn't for this.** kro 0.10's namespaced `Graph` kind impersonates a
+  ServiceAccount in its own namespace. It suits graphs that stay inside a single tenant
+  namespace, but it can't write to other namespaces the way cross-namespace definitions
+  need. (It is also feature-gated off on the platform.)
 
 ## Secrets
 

@@ -1,0 +1,92 @@
+---
+# Bounds what a ClusterRole aggregated into kro's controller may grant.
+#
+# kro applies every ResourceGraphDefinition's resources under its one
+# ServiceAccount, and in aggregation mode that account holds the union of every
+# ClusterRole labelled rbac.kro.run/aggregate-to-controller=true. Unchecked, one
+# such role granting RBAC writes, `escalate`/`bind`/`impersonate` or a wildcard
+# would hand kro -- and so every RGD author on the cluster -- cluster-admin by
+# another route, and aggregation would bound nothing. Denied here:
+#   - the verbs escalate, bind, impersonate, and `*`;
+#   - the rbac.authorization.k8s.io group, and the `*` group (which contains it);
+#   - any resource containing `*` (`*`, `*/scale`, `pods/*`);
+#   - an aggregationRule on the role itself, whose rules the controller manager
+#     fills from OTHER roles (e.g. everything aggregated into `admin`), so none of
+#     the checks above would see them.
+#
+# Enforced by the API server, not Kyverno's webhook: autogen has Kyverno generate
+# a native ValidatingAdmissionPolicy + binding from this one. Kyverno's webhook
+# skips objects matching its resourceFilters, among them twelve ClusterRole
+# names (kyverno:*-controller, :core, :additional); a role labelled for kro under
+# one of those names would be aggregated unchecked. The generated policy sees
+# every request, and keeps holding while Kyverno is down. Kyverno still reports
+# on it in the background. Keep the CEL to what the API server ships (no Kyverno
+# libraries, no `flatten`), or Kyverno silently stops generating the policy:
+# `just cluster verify kro` fails if the generated policy goes missing.
+#
+# A guardrail against an over-broad grant, not a boundary against a hostile
+# downstream: downstream manifests are applied by Flux, which could bind kro
+# directly. It also does not judge what remains (Secrets cluster-wide,
+# serviceaccounts/token, pods): keep each grant to the kinds the RGDs create.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: kro-aggregated-role-bounds
+spec:
+  validationActions:
+    - Deny
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: true
+  matchConstraints:
+    objectSelector:
+      matchLabels:
+        rbac.kro.run/aggregate-to-controller: "true"
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusterroles]
+  matchConditions:
+    # objectSelector also matches an UPDATE whose OLD object carried the label;
+    # removing the label takes a role out of the aggregation, so let it through.
+    - name: aggregated-into-kro
+      expression: >-
+        object.metadata.?labels[?'rbac.kro.run/aggregate-to-controller'].orValue('') == 'true'
+  # Each is the offending entries, one comma-joined group per rule ('' when none).
+  variables:
+    - name: rules
+      expression: "object.?rules.orValue([])"
+    - name: badVerbs
+      expression: >-
+        variables.rules.map(r, r.verbs.filter(v, v in ['escalate', 'bind', 'impersonate', '*']).join(', '))
+        .filter(s, s != '').join(', ')
+    - name: badGroups
+      expression: >-
+        variables.rules.map(r, r.?apiGroups.orValue([]).filter(g, g in ['rbac.authorization.k8s.io', '*']).join(', '))
+        .filter(s, s != '').join(', ')
+    - name: badResources
+      expression: >-
+        variables.rules.map(r, r.?resources.orValue([]).filter(x, x.contains('*')).join(', '))
+        .filter(s, s != '').join(', ')
+  validations:
+    - expression: "!has(object.aggregationRule)"
+      messageExpression: >-
+        'ClusterRole ' + object.metadata.name + ' is aggregated into kro and may not
+        carry its own aggregationRule: its rules would come from other roles,
+        unchecked. List the rules explicitly.'
+    - expression: "variables.badVerbs == ''"
+      messageExpression: >-
+        'ClusterRole ' + object.metadata.name + ' is aggregated into kro and may not
+        grant the verbs escalate, bind, impersonate or *; found: ' +
+        variables.badVerbs + '.'
+    - expression: "variables.badGroups == ''"
+      messageExpression: >-
+        'ClusterRole ' + object.metadata.name + ' is aggregated into kro and may not
+        grant the rbac.authorization.k8s.io or * API group; found: ' +
+        variables.badGroups + '.'
+    - expression: "variables.badResources == ''"
+      messageExpression: >-
+        'ClusterRole ' + object.metadata.name + ' is aggregated into kro and may not
+        grant wildcard resources; found: ' + variables.badResources +
+        '. Name each resource.'
