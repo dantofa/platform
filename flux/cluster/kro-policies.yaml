@@ -1,0 +1,42 @@
+---
+# What a downstream may grant kro (see kro/release.yaml: rbac.mode aggregation).
+# The policy matches ClusterRoles, a core kind, so unlike tofu-controller-policies
+# it needs no CRD from the stack it guards, and the dependency runs the other
+# way: kro dependsOn this layer. A downstream that lists `dependsOn: kro` then
+# gets the guard enforcing before its aggregated ClusterRole is applied, and the
+# chart's own aggregated role (kro:controller:static) is checked on install too.
+# dependsOn kyverno for the policy CRDs and webhooks. Static manifests, no
+# substitution.
+#
+# Explicit healthChecks instead of `wait: true`: admission is enforced by the
+# ValidatingAdmissionPolicy + binding Kyverno GENERATES from the policy (see
+# kro-aggregated-role-bounds.yaml), and wait only covers what Flux applied
+# itself. Listing the generated pair keeps this layer -- and so `kro` --
+# unready until the API server is actually enforcing. Flux ignores healthChecks
+# when wait is set, hence wait off.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kro-policies
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./flux/cluster/kro-policies
+  prune: true
+  timeout: 5m
+  healthChecks:
+    - apiVersion: policies.kyverno.io/v1
+      kind: ValidatingPolicy
+      name: kro-aggregated-role-bounds
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicy
+      name: vpol-kro-aggregated-role-bounds
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicyBinding
+      name: vpol-kro-aggregated-role-bounds-binding
+  dependsOn:
+    - name: kyverno
+  sourceRef:
+    kind: ${source_kind}
+    name: ${source_name}
+    namespace: flux-system

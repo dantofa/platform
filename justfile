@@ -7,8 +7,14 @@ import 'cluster.just'
 run *args:
   go run ./cmd/dctl {{args}}
 
-test *args:
+test *args: test-policies
   go test ./... {{args}}
+
+# Offline Kyverno policy tests: every kyverno-test.yaml under flux/ (cases next to
+# the policy they cover). Whether a policy is enforcing on a live cluster is the
+# matching `just cluster verify …` recipe.
+test-policies:
+  kyverno test flux/ --remove-color
 
 # Build the dctl binary into dist/, stamping the source-derived version the same
 # way the flake does (<YYYY.MM.DD>+g<rev>, with -dirty on an unclean tree) so a

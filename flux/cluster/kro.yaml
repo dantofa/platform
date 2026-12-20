@@ -1,0 +1,36 @@
+---
+# kro (Kube Resource Orchestrator): ResourceGraphDefinitions compose existing
+# Kubernetes objects into a new API (a CRD kro generates and serves). A shared
+# stack the `cluster` reconcile root loads on every cluster type. The platform
+# ships the CONTROLLER ONLY -- no ResourceGraphDefinitions -- the same split as
+# CNPG and tofu-controller: a downstream declares its own RGDs (and the RBAC that
+# lets kro manage their resources, see kro/release.yaml) and depends on this layer.
+#
+# Unconditional rather than opt-in for the same reason as CNPG and ESO: it
+# installs cluster-scoped CRDs and one cluster-wide controller, so two consumers
+# each shipping their own copy collide. Idle cost is one controller pod.
+#
+# `kro` (this Kustomization, in flux-system) is the stable name a downstream root
+# lists in dependsOn. With wait it means the controller is serving and the
+# ResourceGraphDefinition CRD is established, not merely applied; and through
+# dependsOn kro-policies, that the guard on aggregated ClusterRoles is enforcing
+# (see kro-policies.yaml). Keep the name and that chain: downstreams rely on both.
+# dependsOn prometheus-operator-crds: the chart renders a ServiceMonitor, which
+# Helm's install validates against discovery (see cloudnative-pg.yaml).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kro
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./flux/cluster/kro
+  prune: true
+  wait: true
+  dependsOn:
+    - name: kro-policies
+    - name: prometheus-operator-crds
+  sourceRef:
+    kind: ${source_kind}
+    name: ${source_name}
+    namespace: flux-system

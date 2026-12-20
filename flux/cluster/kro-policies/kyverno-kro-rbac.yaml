@@ -1,0 +1,15 @@
+---
+# Background evaluation of kro-aggregated-role-bounds reads ClusterRoles. The
+# admission controller's core role already may; the reports controller's does
+# not, so without this an aggregated role that predates the policy is never
+# reported. Read-only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:kro
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    verbs: ["get", "list", "watch"]
