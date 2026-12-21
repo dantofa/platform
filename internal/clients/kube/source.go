@@ -58,17 +58,27 @@ var gitRepositoryGVR = schema.GroupVersionResource{
 const sourceInterval = "1m"
 
 // CreateGitSource registers (create-or-replace) a GitRepository tracking
-// spec.Revision as a branch. Implements fluxcore.Engine.
+// spec.Revision as a branch, or pinned to spec.Commit when set. Implements
+// fluxcore.Engine.
 func (c *Client) CreateGitSource(ctx context.Context, spec fluxcore.SourceSpec) error {
 	s := map[string]any{
 		"interval": sourceInterval,
 		"url":      spec.URL,
-		"ref":      map[string]any{"branch": spec.Revision},
+		"ref":      gitRef(spec),
 	}
 	if spec.SecretRef != "" {
 		s["secretRef"] = map[string]any{"name": spec.SecretRef}
 	}
-	return c.replace(ctx, gitRepositoryGVR, "GitRepository", spec.Name, s)
+	return c.replace(ctx, gitRepositoryGVR, "GitRepository", spec.Name, s, spec.Labels, spec.Annotations)
+}
+
+// gitRef is a GitRepository's ref: the commit pin when there is one (Flux then
+// ignores any branch), else the branch.
+func gitRef(spec fluxcore.SourceSpec) map[string]any {
+	if spec.Commit != "" {
+		return map[string]any{"commit": spec.Commit}
+	}
+	return map[string]any{"branch": spec.Revision}
 }
 
 // CreateOCISource registers (create-or-replace) an OCIRepository at the spec's
@@ -87,7 +97,7 @@ func (c *Client) CreateOCISource(ctx context.Context, spec fluxcore.SourceSpec) 
 	if spec.SecretRef != "" {
 		s["secretRef"] = map[string]any{"name": spec.SecretRef}
 	}
-	return c.replace(ctx, ociRepositoryGVR, "OCIRepository", spec.Name, s)
+	return c.replace(ctx, ociRepositoryGVR, "OCIRepository", spec.Name, s, spec.Labels, spec.Annotations)
 }
 
 // SourceReady reports whether a source has reconciled its current spec and is
@@ -131,12 +141,15 @@ func (c *Client) DeleteKustomization(ctx context.Context, name string) error {
 // apply) is what makes the source flags declarative: a field the caller no
 // longer passes -- a secretRef dropped on a later call -- is removed, even one
 // another field manager (the flux CLI, before dctl wrote these itself) set.
-func (c *Client) replace(ctx context.Context, gvr schema.GroupVersionResource, kind, name string, spec map[string]any) error {
+// Labels and annotations are replaced the same way (nil clears them).
+func (c *Client) replace(ctx context.Context, gvr schema.GroupVersionResource, kind, name string, spec map[string]any, labels, annotations map[string]string) error {
 	obj := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
 	obj.SetAPIVersion(gvr.GroupVersion().String())
 	obj.SetKind(kind)
 	obj.SetNamespace(rootNamespace)
 	obj.SetName(name)
+	obj.SetLabels(labels)
+	obj.SetAnnotations(annotations)
 
 	ri := c.dyn.Resource(gvr).Namespace(rootNamespace)
 	existing, err := ri.Get(ctx, name, metav1.GetOptions{})

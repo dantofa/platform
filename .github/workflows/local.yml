@@ -146,6 +146,13 @@ jobs:
       - name: Verify kro aggregation guard
         run: nix develop --command just cluster verify kro
 
+      # `dctl component` (issue #126) with two fixture components: dependency
+      # order, the artifact's provenance (run from outside any git repository),
+      # settings substitution and retention, an idempotent re-install, list, and
+      # the uninstall guards.
+      - name: Verify components (dctl component install)
+        run: nix develop --command just components-e2e
+
       # Image security gate: fail on unsuppressed CRITICAL CVEs in the platform
       # images we deploy (trivy-operator VulnerabilityReports vs
       # .trivyignore-cluster). Placed last so trivy-operator has had the whole

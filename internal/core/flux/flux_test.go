@@ -1096,3 +1096,55 @@ func TestValidateBitwardenConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestSourceSpecCommitValidation(t *testing.T) {
+	sha := "0123456789abcdef0123456789abcdef01234567"
+	cases := map[string]struct {
+		spec SourceSpec
+		ok   bool
+	}{
+		"git commit":    {SourceSpec{Type: SourceGit, URL: "https://x/y", Commit: sha}, true},
+		"short sha":     {SourceSpec{Type: SourceGit, URL: "https://x/y", Commit: sha[:7]}, false},
+		"uppercase sha": {SourceSpec{Type: SourceGit, URL: "https://x/y", Commit: strings.ToUpper(sha)}, false},
+		"dirty":         {SourceSpec{Type: SourceGit, URL: "https://x/y", Commit: "dirty-" + sha[:7]}, false},
+		"oci commit":    {SourceSpec{Type: SourceOCI, URL: "oci://x/y", Commit: sha}, false},
+	}
+	for name, c := range cases {
+		if err := c.spec.Validate(); (err == nil) != c.ok {
+			t.Errorf("%s: Validate() = %v, want ok=%v", name, err, c.ok)
+		}
+	}
+}
+
+func TestParseVarAssignments(t *testing.T) {
+	got, err := ParseVarAssignments([]string{"auth_org=Dantofa Org", "empty=", "eq=a=b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["auth_org"] != "Dantofa Org" || got["empty"] != "" || got["eq"] != "a=b" {
+		t.Errorf("got %v", got)
+	}
+	for _, bad := range [][]string{{"noequals"}, {"1x=y"}, {"a-b=c"}, {"a=1", "a=2"}} {
+		if _, err := ParseVarAssignments(bad); err == nil {
+			t.Errorf("%v: expected an error", bad)
+		}
+	}
+	if got, err := ParseVarAssignments(nil); got != nil || err != nil {
+		t.Errorf("no --set must give nil, got %v %v", got, err)
+	}
+}
+
+func TestAddKustomizationPassesOptions(t *testing.T) {
+	f := &fakeEngine{}
+	_, err := AddKustomization(context.Background(), f, KustomizationSpec{
+		Type: SourceGit, Name: "app", Source: "app", Path: "./flux/app",
+		Vars: map[string]string{"k": "v"}, Timeout: 20 * time.Minute, RetryInterval: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := f.lastRoot
+	if r.Vars["k"] != "v" || r.Timeout != 20*time.Minute || r.RetryInterval != time.Minute || r.SourceKind != "GitRepository" {
+		t.Errorf("root %+v", r)
+	}
+}

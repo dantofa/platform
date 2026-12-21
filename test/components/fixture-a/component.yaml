@@ -1,0 +1,23 @@
+---
+apiVersion: dantofa.dev/v1alpha1
+kind: Component
+metadata:
+  name: fixture-a
+spec:
+  source:
+    url: https://github.com/dantofa/platform
+    revision: "0000000000000000000000000000000000000000"
+    path: test/components/fixture-a
+  requires:
+    platform: ">=2026.12.20"
+    layers: [kro]
+  settings:
+    - name: fixture_greeting
+      env: FIXTURE_GREETING
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
+  roots:
+    - name: fixture-a
+      path: ./flux/fixture-a
+      retryInterval: 30s
+      timeout: 5m
+      substitute: true

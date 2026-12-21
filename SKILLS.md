@@ -267,8 +267,9 @@ reconcile once the CRDs are established. The platform's own ingress stays Ingres
 - **cluster-vars** (namespace `flux-system`) carries the per-cluster values you
   substitute as `${…}`. Use them; never hardcode:
   `base_domain`, `cluster_name`, `env` (`local`/`preview`/`prod`), `storage_class`,
-  `dns_zone`, `tls_issuer`, `acme_server`, `source_kind`/`source_name`, and the
-  `node_hourly_price` / `node_transfer_gib` / `block_storage_gib_hourly` /
+  `dns_zone`, `tls_issuer`, `acme_server`, `source_kind`/`source_name`,
+  `platform_version` / `cluster_type` (`local`/`doks`; what `dctl component` checks),
+  and the `node_hourly_price` / `node_transfer_gib` / `block_storage_gib_hourly` /
   `lb_hourly_price` cost constants.
 - PVCs must use `storageClassName: ${storage_class}` (→ `do-block-storage` on DOKS,
   `standard` on kind), never a hardcoded class.
@@ -326,6 +327,114 @@ Two things that are easy to miss:
   `--token`/`--secret-ref` Secret `dctl flux source create` already mints, no
   separate write credential to provision. That credential needs **write** scope on
   the repo for this to work, not just the read scope a plain checkout needs.
+
+## Components
+
+A **component** is a project between the platform and your app, such as dantofa/auth
+(Zitadel, plus a `ZitadelClient` API for OIDC clients). You install it on your
+cluster. It is not part of the platform's base stack. A component ships as a devbox
+plugin, and its bundle lands in the profile as `$DEVBOX_PACKAGES_DIR/<name>/`: a
+`component.yaml` next to its `flux/` tree.
+
+### Installing components (leaf projects)
+
+```sh
+just cluster local create            # or: just cluster doks create && just cluster doks bootstrap
+dctl component install --all --wait  # every bundle in the profile, in dependency order
+dctl local cluster push --name <app> # then your own payload
+```
+
+- `just cluster component install --all --wait` is the same through `cluster.just`.
+  The reusable `preview.yml` runs it before your `deploy` (turn it off with
+  `install_components: false`).
+- **How the source gets there.** On kind, dctl pushes the bundle's `flux/` tree to the
+  kind registry, stamped with the component's own repository and revision, so it works
+  from any directory, even one that is not a git repository. On DOKS, it creates a
+  `GitRepository` pinned to the component's commit. A bundle from a dirty local build
+  can go to kind but is refused on DOKS, because there is no commit to pin.
+- **Requirements are checked first.** If the cluster's platform is too old (by
+  `platform_version`), a required platform layer is missing, or a required component
+  is not installed, the install fails by name before anything is written. A cluster
+  bootstrapped before components existed has no `platform_version`; re-run bootstrap.
+- **Settings.** A component's settings come from `--set name=value`, else the
+  setting's env variable (e.g. `AUTH_ORG`), else the value already installed. So a
+  plain re-install keeps your values; `--unset name` clears one. With `--all`, use the
+  env variables.
+- `--from <dir>` adds a bundle to `--all`, and replaces a profile bundle of the same
+  name (to try a local build of a component). `--dry-run` validates and prints the
+  order without touching a cluster.
+- `dctl component list` shows what is installed, each component's revision and
+  readiness, and flags a component whose profile bundle is at another revision.
+- `dctl component uninstall <name>` refuses without `--yes`. Its roots prune, so
+  uninstalling deletes everything the component applied, its database included.
+  `--suspend` stops reconciling and keeps everything. A component another one
+  requires cannot be uninstalled.
+- What is installed is recorded on the Flux objects (`dantofa.dev/component` label,
+  `dantofa.dev/component-revision` and `-requires` annotations). Don't hand-edit them.
+
+### Writing a component (component authors)
+
+**The manifest.** Ship `component.yaml` next to `flux/`:
+
+```yaml
+apiVersion: dantofa.dev/v1alpha1
+kind: Component
+metadata:
+  name: auth                     # artifact, source and label name
+spec:
+  source:
+    url: https://github.com/dantofa/auth
+    revision: "<self.rev>"       # written by your flake; QUOTE it (an all-digit SHA is a YAML number)
+    # path: components/auth      # only if the bundle is not at the repository root
+  requires:
+    platform: ">=2026.12.21"     # the CalVer date of the platform commit you need
+    layers: [ingress, eso-config, cnpg-backup-destination, tofu-controller-policies, kro]
+    components: []               # other components, by name
+  settings:                      # become postBuild.substitute on substituting roots
+    - name: auth_org
+      env: AUTH_ORG
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'   # anchored; required
+  roots:
+    - name: auth
+      path: ./flux/auth
+      interval: 10m
+      retryInterval: 1m
+      timeout: 20m
+      substitute: true           # cluster-vars, plus the settings
+      # prune defaults to true; dependsOn defaults to requires.layers + required components' roots
+```
+
+- **Name the date that introduced what you need** in `requires.platform`. A date
+  before the platform shipped a layer passes the version check and then fails on the
+  missing layer.
+- **Patterns are mandatory.** Flux substitutes into re-serialized YAML, where a value
+  lands as a plain scalar, so a value has to stay one. Your pattern guarantees it.
+  Line breaks are always refused. A setting may not reuse a cluster-vars name.
+- Names (`metadata.name`, roots) are DNS labels and may not be a platform root
+  (`cluster`, `ingress`, `local-requirements`, `local-ca`, `echo`, …). Install also
+  refuses to take over any existing Kustomization or source that is not the
+  component's own.
+- **Validate locally**: `dctl component install --dry-run <dir>`.
+
+**Conventions.** These came out of building auth's plugin and are easy to get wrong:
+
+- **Unique profile paths.** Ship everything under `<name>/` in the profile. The
+  profile is one merged tree, and the platform already owns top-level `SKILL.md`,
+  `cluster.just` and `platform-sync.sh`.
+- **No platform flake input.** Your flake must not take `dantofa/platform` as an
+  input. It would lock a second platform version beside the leaf's, devbox has no
+  `follows` to merge them, and the two `dctl`s would clash in the profile. Ship text
+  only and rely on the platform plugin for tools. The same applies between
+  components: they refer to each other by name in `requires`, never as flake inputs.
+- **Leave the platform's files alone.** Your sync script writes only your own paths
+  (`.just/<name>.just`, `.just/<name>/`, `.claude/skills/<name>/`), adds your own
+  `.gitignore` lines, and adds your justfile import the way `ensure-justfile.sh` does.
+- **Namespace recipes.** Name them `<name>-…` behind one `<name>` dispatcher, because a
+  justfile `import` shares one namespace with the leaf's own `deploy`, `verify` and so on.
+- **Stable names are the contract.** Root names and CRD kinds are what leaves depend
+  on, the same contract `kro.yaml` states for the platform's layers.
+- **Public source.** Install registers your source without a credential, so the
+  repository must be publicly readable (registry-published artifacts are #127).
 
 ## Cluster lifecycle
 

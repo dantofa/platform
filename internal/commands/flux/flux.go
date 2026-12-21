@@ -5,6 +5,7 @@
 package flux
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -53,7 +54,7 @@ func parseSourceType(v string) (fluxcore.SourceType, error) {
 }
 
 func newSourceCreateCmd(kubeconfig *string) *cobra.Command {
-	var url, sourceType, revision, secretRef, token, username string
+	var url, sourceType, revision, commit, secretRef, token, username string
 	var insecure bool
 	cmd := &cobra.Command{
 		Use:   "create <name>",
@@ -71,12 +72,17 @@ func newSourceCreateCmd(kubeconfig *string) *cobra.Command {
 			"--url and (unless given) --revision are inferred -- under GitHub Actions from " +
 			"the environment (the PR head branch on pull_request events, never the merge " +
 			"ref), otherwise from the checkout's origin remote and current branch -- and " +
-			"printed to stderr. With --url given, --revision keeps its default.",
+			"printed to stderr. With --url given, --revision keeps its default.\n\n" +
+			"--commit pins a git source to one commit (ref.commit) instead of tracking a " +
+			"branch: an immutable source, e.g. for a component at a released revision.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := parseSourceType(sourceType)
 			if err != nil {
 				return render.Fail(err)
+			}
+			if commit != "" && url == "" {
+				return render.Fail(errors.New("--commit needs --url: an inferred source tracks the current branch"))
 			}
 			if url == "" {
 				if st != fluxcore.SourceGit {
@@ -100,7 +106,7 @@ func newSourceCreateCmd(kubeconfig *string) *cobra.Command {
 				token = os.Getenv("DCTL_SOURCE_TOKEN")
 			}
 			spec := fluxcore.SourceSpec{
-				Type: st, Name: args[0], URL: url, Revision: revision, Insecure: insecure,
+				Type: st, Name: args[0], URL: url, Revision: revision, Commit: commit, Insecure: insecure,
 				SecretRef: secretRef, Token: token, Username: username,
 			}
 			kc, err := kube.NewFromPath(*kubeconfig)
@@ -118,6 +124,7 @@ func newSourceCreateCmd(kubeconfig *string) *cobra.Command {
 	f.StringVar(&url, "url", "", "URL of the source (oci://... or a git URL). Git only: omit to infer this repository's URL and revision.")
 	f.StringVar(&sourceType, "type", string(fluxcore.DefaultSourceType), `Source type: "oci" or "git".`)
 	f.StringVar(&revision, "revision", "", `Revision to track: an OCI tag or git branch (default: "latest" for oci, "master" for git).`)
+	f.StringVar(&commit, "commit", "", "Git only: pin the source to this full commit SHA instead of tracking --revision as a branch.")
 	f.BoolVar(&insecure, "insecure", false, "Allow a plain-HTTP OCI registry (the in-cluster kind registry).")
 	f.StringVar(&secretRef, "secret-ref", "",
 		"Name of an existing Secret in flux-system to authenticate with (with --token, the name to mint instead; default \"<name>-auth\").")
@@ -242,8 +249,9 @@ func newKustomizationVerifyCmd(kubeconfig *string) *cobra.Command {
 
 func newKustomizationCreateCmd(kubeconfig *string) *cobra.Command {
 	var source, path, sourceType string
-	var dependsOn []string
+	var dependsOn, sets []string
 	var substitute bool
+	var timeout, retryInterval time.Duration
 	cmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create or update a Kustomization. Idempotent.",
@@ -254,10 +262,16 @@ func newKustomizationCreateCmd(kubeconfig *string) *cobra.Command {
 			"with this: register the source (`flux source create`), then reconcile " +
 			"its manifests here, using --substitute to resolve ${base_domain} and " +
 			"other cluster-vars, and --depends-on ingress to apply after the platform " +
-			"ingress is up.",
+			"ingress is up. --set name=value adds an inline substitution " +
+			"(postBuild.substitute, taking precedence over cluster-vars); like every flag " +
+			"here it is declarative, so a later call without it drops the value.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := parseSourceType(sourceType)
+			if err != nil {
+				return render.Fail(err)
+			}
+			vars, err := fluxcore.ParseVarAssignments(sets)
 			if err != nil {
 				return render.Fail(err)
 			}
@@ -268,7 +282,8 @@ func newKustomizationCreateCmd(kubeconfig *string) *cobra.Command {
 			res, err := fluxcore.AddKustomization(cmd.Context(), kc,
 				fluxcore.KustomizationSpec{
 					Type: st, Name: args[0], Source: source, Path: path,
-					DependsOn: dependsOn, Substitute: substitute,
+					DependsOn: dependsOn, Substitute: substitute, Vars: vars,
+					Timeout: timeout, RetryInterval: retryInterval,
 				})
 			if err != nil {
 				return render.Fail(err)
@@ -282,6 +297,9 @@ func newKustomizationCreateCmd(kubeconfig *string) *cobra.Command {
 	f.StringVar(&path, "path", fluxcore.DefaultSourcePath, "Path within the source to reconcile.")
 	f.BoolVar(&substitute, "substitute", false, "Resolve ${...} tokens in the manifests from the cluster-vars ConfigMap (postBuild.substituteFrom).")
 	f.StringSliceVar(&dependsOn, "depends-on", nil, "Other Kustomization name(s) in flux-system to wait for before applying (repeatable/comma-separated).")
+	f.StringArrayVar(&sets, "set", nil, "Inline substitution name=value (postBuild.substitute; repeatable).")
+	f.DurationVar(&timeout, "timeout", 0, "How long Flux waits for the applied objects to become ready (default: Flux's, the interval).")
+	f.DurationVar(&retryInterval, "retry-interval", 0, "How soon Flux retries after a failed reconcile (default: Flux's, the interval).")
 	return cmd
 }
 

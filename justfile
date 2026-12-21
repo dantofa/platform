@@ -29,6 +29,113 @@ build:
   # makes this incremental (unlike the hermetic `nix build`).
   CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/dantofa/platform/internal/version.Version=$version -X github.com/dantofa/platform/internal/version.KubernetesVersion=${KIND_K8S_VERSION:-}" -o dist/dctl ./cmd/dctl
 
+# End-to-end check of `dctl component` against the running local cluster, with the
+# two fixture components in test/components (fixture-b requires fixture-a, which
+# requires the kro layer and takes one setting). It runs dctl from a scratch
+# directory outside any git repository, so the artifacts must carry the bundles'
+# own provenance, and asserts:
+#   - installing fixture-b alone, or a bundle requiring a missing layer, fails by name
+#   - `install --all` (bundles given in reverse) installs fixture-a before fixture-b
+#   - the artifact records the manifest's source and revision
+#   - the setting (from its env variable) and a cluster var are substituted
+#   - re-running without the env variable changes nothing and keeps the setting
+#   - `list` shows both, Ready
+#   - `uninstall` refuses without --yes, and fixture-b blocks removing fixture-a
+#   - uninstalling both prunes their namespaces
+# Config: ${KUBECONFIG:-.kubeconfig}.
+components-e2e:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  repo="$PWD"
+  KUBECONFIG="${KUBECONFIG:-.kubeconfig}"
+  case "$KUBECONFIG" in /*) ;; *) KUBECONFIG="$repo/$KUBECONFIG" ;; esac
+  export KUBECONFIG
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  fail() { echo "COMPONENTS E2E FAILED: $*" >&2; exit 1; }
+
+  go build -o "$tmp/dctl" ./cmd/dctl
+  work="$tmp/work"
+  mkdir -p "$work"
+  if git -C "$work" rev-parse --git-dir >/dev/null 2>&1; then
+    fail "the scratch directory $work is inside a git repository"
+  fi
+  dctl() { (cd "$work" && "$tmp/dctl" "$@"); }
+  rev_a="$(printf 'a%.0s' $(seq 40))"
+  rev_b="$(printf 'b%.0s' $(seq 40))"
+  for c in a b; do
+    cp -r "test/components/fixture-$c" "$work/$c"
+  done
+  sed -i "s/^    revision: .*/    revision: \"$rev_a\"/" "$work/a/component.yaml"
+  sed -i "s/^    revision: .*/    revision: \"$rev_b\"/" "$work/b/component.yaml"
+  cp -r "$work/a" "$work/a-missing-layer"
+  sed -i 's/layers: \[kro\]/layers: [kro, no-such-layer]/' "$work/a-missing-layer/component.yaml"
+
+  # expect_fail <description> <message fragment> <dctl args...>
+  expect_fail() {
+    local desc="$1" fragment="$2" out
+    shift 2
+    if out="$(dctl "$@" 2>&1)"; then
+      fail "$desc succeeded: $out"
+    fi
+    grep -qF -- "$fragment" <<<"$out" || fail "$desc failed, but not as expected: $out"
+    echo "ok: $desc refused"
+  }
+
+  # A re-run starts clean.
+  for c in fixture-b fixture-a; do
+    dctl component uninstall "$c" --yes >/dev/null 2>&1 || true
+  done
+  kubectl wait --for=delete namespace/component-fixture-a namespace/component-fixture-b --timeout=3m 2>/dev/null || true
+
+  expect_fail "installing fixture-b before fixture-a" "which is not installed" component install b
+  expect_fail "a bundle requiring a missing layer" "no-such-layer" component install a-missing-layer
+
+  FIXTURE_GREETING="Hello from e2e" dctl component install --all --from b --from a --wait --timeout 10m >"$tmp/first.json"
+  order="$(jq -r '[.[].component] | join(",")' "$tmp/first.json")"
+  [ "$order" = "fixture-a,fixture-b" ] || fail "install order was $order"
+  echo "ok: installed in dependency order ($order)"
+
+  annotation() {
+    kubectl -n flux-system get ocirepository "$1" \
+      -o "jsonpath={.status.artifact.metadata.org\.opencontainers\.image\.$2}"
+  }
+  [ "$(annotation fixture-a revision)" = "$rev_a" ] || fail "fixture-a artifact revision: $(annotation fixture-a revision)"
+  [ "$(annotation fixture-a source)" = "https://github.com/dantofa/platform" ] \
+    || fail "fixture-a artifact source: $(annotation fixture-a source)"
+  echo "ok: the artifact carries the manifest's provenance"
+
+  greeting() { kubectl -n component-fixture-a get configmap greeting -o "jsonpath={.data.$1}"; }
+  [ "$(greeting greeting)" = "Hello from e2e" ] || fail "setting not substituted: $(greeting greeting)"
+  # The literal placeholder, unsubstituted, is the failure being checked for.
+  # shellcheck disable=SC2016
+  [ -n "$(greeting cluster)" ] && [ "$(greeting cluster)" != '${cluster_name}' ] \
+    || fail "cluster var not substituted: $(greeting cluster)"
+  echo "ok: setting and cluster var substituted"
+
+  generations() {
+    kubectl -n flux-system get kustomization,ocirepository -l dantofa.dev/component \
+      -o 'jsonpath={range .items[*]}{.kind}/{.metadata.name}={.metadata.generation}{"\n"}{end}' | sort
+  }
+  before="$(generations)"
+  dctl component install --all --from b --from a --wait --timeout 10m >/dev/null
+  [ "$(generations)" = "$before" ] || fail "re-install changed the objects: $before -> $(generations)"
+  [ "$(greeting greeting)" = "Hello from e2e" ] || fail "re-install dropped the setting: $(greeting greeting)"
+  echo "ok: re-install is a no-op and keeps the setting"
+
+  dctl component list >"$tmp/list.json"
+  jq -e '[.[] | select(.component | startswith("fixture-"))] | (map(.component) == ["fixture-a", "fixture-b"]) and all(.ready)' \
+    "$tmp/list.json" >/dev/null || fail "list: $(cat "$tmp/list.json")"
+  echo "ok: list shows both, Ready"
+
+  expect_fail "uninstall without --yes" "--yes" component uninstall fixture-b
+  expect_fail "uninstalling a required component" "required by fixture-b" component uninstall fixture-a --yes
+  dctl component uninstall fixture-b --yes >/dev/null
+  dctl component uninstall fixture-a --yes >/dev/null
+  kubectl wait --for=delete namespace/component-fixture-a namespace/component-fixture-b --timeout=3m
+  echo "ok: uninstalled, namespaces pruned"
+  echo "COMPONENTS E2E PASSED"
+
 # Publish the flux/ GitOps tree as an OCI artifact to a registry (CI publishes it
 # to ghcr.io on merge to master; `dctl {do} cluster bootstrap` pulls it by
 # default). Mirrors `dctl local cluster push` but targets an external registry,

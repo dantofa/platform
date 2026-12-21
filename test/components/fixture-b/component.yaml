@@ -1,0 +1,16 @@
+---
+apiVersion: dantofa.dev/v1alpha1
+kind: Component
+metadata:
+  name: fixture-b
+spec:
+  source:
+    url: https://github.com/dantofa/platform
+    revision: "0000000000000000000000000000000000000000"
+    path: test/components/fixture-b
+  requires:
+    components: [fixture-a]
+  roots:
+    - name: fixture-b
+      path: ./flux/fixture-b
+      timeout: 5m

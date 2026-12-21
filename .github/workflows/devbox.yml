@@ -13,6 +13,7 @@ on:
   pull_request:
     paths:
       - devbox/**
+      - test/components/**
       - cluster.just
       - .trivyignore-cluster
       - flake.nix
@@ -61,7 +62,11 @@ jobs:
           # (and so new outputs like cluster-toolchain resolve pre-merge).
           sed "s#github:dantofa/platform#path:${GITHUB_WORKSPACE}#g" \
             "${GITHUB_WORKSPACE}/devbox/plugin.json" > "${harness}/plugin.json"
-          printf '{\n  "include": ["path:./plugin.json"]\n}\n' > "${harness}/devbox.json"
+          # Beside the platform plugin, a component package laid out the way a
+          # component plugin ships one (<name>/ in the profile), to check the two
+          # share a profile without clashing.
+          printf '{\n  "include": ["path:./plugin.json"],\n  "packages": ["path:%s#component-fixtures"]\n}\n' \
+            "${GITHUB_WORKSPACE}" > "${harness}/devbox.json"
           # Seed a justfile with the consumer's own recipe and deliberately NO
           # trailing newline -- the plugin's init_hook must add its import without
           # splicing onto that last line. (The create-from-nothing path is unit-
