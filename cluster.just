@@ -4,6 +4,7 @@
 #   just cluster debug                              # snapshot cluster + Flux state
 #   just cluster verify backup|restore|db-backup|kro|image-scan  # verify platform infra
 #   just cluster local  create|verify|delete|test   # kind cluster lifecycle
+#   just cluster component install --all|list|uninstall <name>  # intermediate components
 #   just cluster local  ca                          # export the local TLS trust anchor
 #   just cluster doks   create|bootstrap|connect|delete|list  # DOKS cluster lifecycle
 #   just cluster doks   edge-cert request|verify|delete --base-domain D   # edge certificate
@@ -58,6 +59,18 @@ cluster-local action *args:
 
 cluster-doks action *args:
   {{quote(just_executable())}} --justfile {{quote(justfile())}} cluster-doks-{{action}} {{args}}
+
+# Intermediate components (e.g. dantofa/auth) on the current cluster: a pass-through
+# to `dctl component`, so `just cluster component install --all --wait` installs
+# every component bundle in the devbox profile in dependency order, and `list` /
+# `uninstall <name> --yes` manage them. Reads ${KUBECONFIG:-.kubeconfig}. Uses $DCTL.
+cluster-component *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  export KUBECONFIG="${KUBECONFIG:-.kubeconfig}"
+  # shellcheck disable=SC2206
+  dctl=(${DCTL:-nix run github:dantofa/platform#default --})
+  "${dctl[@]}" component {{args}}
 
 # Generic cluster health gate, independent of how the cluster was provisioned:
 # every node Ready, then the whole GitOps tree reconciled. This is the part of a

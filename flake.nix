@@ -81,7 +81,7 @@
           # runs); run that standalone after any other go.sum change, and after
           # importing a package not used before -- even from a module already in
           # go.mod: the vendor tree holds only imported packages.
-          vendorHash = "sha256-T2ZyxpJko6Hj5Fcux3PIbYMw8/ffhZMoTWLEr+YThaY=";
+          vendorHash = "sha256-CCvs9RTXKPG0OqPDheF98RVU+V6QiEAf+uLza7sKinE=";
 
           subPackages = [ "cmd/dctl" ];
           env.CGO_ENABLED = "0";
@@ -131,6 +131,15 @@
           destination = "/cluster.just";
           text = builtins.readFile ./cluster.just;
         };
+        # The `dctl component` e2e fixtures as a component plugin ships them: each
+        # bundle under its own <name>/ directory, so the devbox smoke test can put
+        # them in a profile beside the platform's files and check they neither clash
+        # nor break discovery. Test-only; no plugin lists it.
+        component-fixtures = (pkgsFor system).runCommand "component-fixtures" { } ''
+          mkdir -p $out
+          cp -r ${./test/components/fixture-a} $out/component-fixture-a
+          cp -r ${./test/components/fixture-b} $out/component-fixture-b
+        '';
         # Non-dot destination: a leading-dot filename does not survive the Nix
         # profile merge devbox uses, so the devbox plugin's init_hook copies this
         # to ./.just/.trivyignore-base (adding the dot itself).

@@ -241,16 +241,35 @@ func DeleteCluster(ctx context.Context, client LocalClusterAPI, name, kubeconfig
 	return res, err
 }
 
+// Provenance is the source URL and revision an artifact is stamped with. Either
+// field left empty is read from the working directory's git checkout.
+type Provenance struct {
+	Source, Revision string
+}
+
 // PushArtifact publishes path as an OCI artifact to the local registry and nudges
 // Flux to pull it. Publishing is what matters; the reconcile is a best-effort
 // immediate trigger — the OCIRepository may not exist yet (a first push, or
 // bootstrap's own pre-push), and Flux re-pulls on its interval regardless. So a
 // reconcile failure does not fail the push; the result's Reconciled is "" then.
 // A nil rec (no cluster to reconcile on) skips the reconcile.
-func PushArtifact(ctx context.Context, client LocalClusterAPI, rec SourceReconciler, name, tag, path string, registryPort int) (PushResult, error) {
-	source, revision, err := client.GitProvenance(ctx)
-	if err != nil {
-		return PushResult{}, err
+//
+// prov overrides the provenance; with both fields set, git is never consulted,
+// so the push works from a directory that is not a repository (or is a
+// different one, e.g. a component bundle inside a leaf project).
+func PushArtifact(ctx context.Context, client LocalClusterAPI, rec SourceReconciler, name, tag, path string, registryPort int, prov Provenance) (PushResult, error) {
+	source, revision := prov.Source, prov.Revision
+	if source == "" || revision == "" {
+		gitSource, gitRevision, err := client.GitProvenance(ctx)
+		if err != nil {
+			return PushResult{}, err
+		}
+		if source == "" {
+			source = gitSource
+		}
+		if revision == "" {
+			revision = gitRevision
+		}
 	}
 	return pushArtifact(ctx, client, rec, name, tag, path, source, revision, registryPort)
 }

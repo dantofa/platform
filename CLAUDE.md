@@ -102,7 +102,7 @@ cluster first installed by `flux install`, in place.
 
 **cluster-vars + substitution.** Bootstrap writes a `cluster-vars` ConfigMap
 (`source_kind`, `source_name`, `base_domain`, `cluster_name`, `tls_issuer`,
-`acme_server`, `dns_zone`, …) in `flux-system`; substituting roots carry
+`acme_server`, `dns_zone`, `platform_version`, `cluster_type`, …) in `flux-system`; substituting roots carry
 `postBuild.substituteFrom` it, so the portable manifests resolve `${…}` to
 per-cluster values. Substitution is **two-scoped**: the `cluster` root fills
 `${source_kind}`/`${base_domain}`/etc. from `cluster-vars`; the nested `velero`
@@ -154,6 +154,26 @@ registration on the forge, which `flux create secret git` already does well. The
 flags are **declarative** — `source create` rewrites the whole object, so omitting them
 on a later call strips the credential; pass them every time.
 
+## Components (`dctl component`)
+
+A **component** is a project between the platform and a leaf app (dantofa/auth is the
+first) that ships a `component.yaml` next to its `flux/` tree; in a devbox profile it
+sits at `$DEVBOX_PACKAGES_DIR/<name>/`. `internal/core/component` validates the
+manifest, checks its requirements against the cluster (`platform_version` from
+cluster-vars -- never the running dctl's version, which may be newer -- plus the
+required layers and components), delivers the source by `cluster_type` (an OCI push to
+the kind registry stamped with the manifest's provenance on `local`; a `GitRepository`
+pinned to the manifest's commit on `doks`), and applies the roots. `source_kind` cannot
+choose the delivery: DOKS defaults to an OCI source too.
+
+What is installed lives **on the Flux objects only** (the `dantofa.dev/component`
+label, `dantofa.dev/component-revision` and `-requires` annotations, and each root's
+`postBuild.substitute`), never in a separate registry that could drift. `list`, the
+uninstall guard and settings retention read it from there. Settings retention is
+load-bearing: a re-install without `--set`/env must keep the installed values, or a
+routine re-run re-renders the component with defaults. The e2e is `just
+components-e2e` (fixtures in `test/components/`, run by the `local` workflow).
+
 ## The two-tier tooling rule (important)
 
 Dependencies are split by purpose:
@@ -199,7 +219,8 @@ Cluster-ops recipes live in `cluster.just` (imported by the justfile) under one
 namespace — `just cluster debug` (state snapshot), `just cluster verify
 backup|restore|db-backup|kro|image-scan` (platform-infra checks, `db-backup` being the
 CNPG archive/recover drill, `kro` the aggregation-guard check), `just cluster local
-create|verify|delete|test` (kind lifecycle) — via nested dispatchers that extend
+create|verify|delete|test` (kind lifecycle), `just cluster component …` (a
+pass-through to `dctl component`) — via nested dispatchers that extend
 the `local {{action}}` / `github {{action}}` pattern. It is **shared with
 downstream projects**: the flake exposes it as `packages.cluster-just` (and the
 base accepted-CVE list as `packages.trivyignore-base`), so a downstream repo

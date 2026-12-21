@@ -176,6 +176,15 @@ const (
 	// applied to metrics forwarded to a shared remote stack (Grafana Cloud) so one
 	// stack can tell clusters apart alongside ${cluster_name}. Set from --env.
 	VarEnv = "env"
+	// VarPlatformVersion is the version of the dctl that bootstrapped the cluster
+	// (version.Version, <YYYY.MM.DD>+g<rev>), what `component install` checks a
+	// component's requires.platform against. A lower bound on DOKS, whose git
+	// source can track a branch past the commit that bootstrapped it.
+	VarPlatformVersion = "platform_version"
+	// VarClusterType is ClusterTypeLocal or ClusterTypeDOKS. It decides how a
+	// component's source is delivered, which source_kind cannot: DOKS defaults to
+	// an OCIRepository too, but one pulling a registry, not the kind registry.
+	VarClusterType = "cluster_type"
 
 	// Per-cluster cost constants the cost dashboard multiplies the always-collected
 	// metrics by (node count, PV bytes, LB count, egress). dctl writes them at
@@ -189,6 +198,10 @@ const (
 
 	// clusterVarsNamespace is where the ConfigMap and reconcile roots live.
 	clusterVarsNamespace = "flux-system"
+
+	// Cluster types written as VarClusterType.
+	ClusterTypeLocal = "local"
+	ClusterTypeDOKS  = "doks"
 
 	// ESONamespace is where the External Secrets Operator and its secret-zero
 	// live; BitwardenTokenSecret/Key is the machine-account token the
@@ -252,6 +265,9 @@ type Engine interface {
 // ${source_kind}/${source_name}/${base_domain}/etc. to this cluster's values.
 // DependsOn orders it after other roots. Both are things `flux create
 // kustomization` can't express, so bootstrap goes through the kube adapter.
+//
+// The remaining fields are optional and zero for the platform's own roots: a
+// component (or `flux kustomization create`) sets them.
 type ReconcileRoot struct {
 	Name       string
 	Path       string
@@ -263,7 +279,20 @@ type ReconcileRoot struct {
 	// source-pinned trees with no ${...} placeholders, to avoid running
 	// substitution over them.
 	Substitute bool
+	// Vars are inline postBuild.substitute values, applied alongside (and taking
+	// precedence over) cluster-vars. Written as strings.
+	Vars map[string]string
+	// Interval defaults to DefaultRootInterval. RetryInterval and Timeout are
+	// left to Flux's defaults (the interval) when zero.
+	Interval, RetryInterval, Timeout time.Duration
+	// NoPrune turns off garbage collection. Every platform root prunes.
+	NoPrune bool
+	// Labels and Annotations are set on the Kustomization's metadata.
+	Labels, Annotations map[string]string
 }
+
+// DefaultRootInterval is a reconcile root's interval unless it sets one.
+const DefaultRootInterval = 10 * time.Minute
 
 // Applier is the cluster-side surface bootstrap needs beyond the Engine:
 // writing the cluster-vars ConfigMap and applying reconcile roots as
@@ -569,7 +598,12 @@ type SourceSpec struct {
 	Name     string
 	URL      string
 	Revision string
+	// Commit pins a git source to one commit (ref.commit) instead of tracking
+	// Revision as a branch. Git only; a full 40-hex SHA.
+	Commit   string
 	Insecure bool
+	// Labels and Annotations are set on the source's metadata.
+	Labels, Annotations map[string]string
 	// SecretRef names an existing Secret in flux-system the source authenticates
 	// with (spec.secretRef). Empty leaves the source anonymous — it can then only
 	// track a publicly readable repository/registry. With Token set, this instead
@@ -621,6 +655,14 @@ func (s SourceSpec) BasicAuthUsername() string {
 // Validate rejects source specs whose auth fields cannot be honoured, before
 // anything is written to the cluster.
 func (s SourceSpec) Validate() error {
+	if s.Commit != "" {
+		if s.Type != SourceGit {
+			return fmt.Errorf("a commit pin (%q) applies to git sources only", s.Commit)
+		}
+		if !IsCommitSHA(s.Commit) {
+			return fmt.Errorf("commit %q is not a full 40-character hex SHA", s.Commit)
+		}
+	}
 	if s.Type == SourceGit && isSSHURL(s.URL) && s.Token == "" && s.SecretRef == "" {
 		return fmt.Errorf("the SSH URL %q needs a deploy key: create one out of band "+
 			"(`flux create secret git <name> --url %s`, which scans the host key and prints "+
@@ -637,6 +679,20 @@ func (s SourceSpec) Validate() error {
 			"and reference it with --secret-ref", s.URL, s.URL)
 	}
 	return nil
+}
+
+// IsCommitSHA reports whether rev is a full (40-hex, lowercase) git commit SHA:
+// what a GitRepository's ref.commit needs.
+func IsCommitSHA(rev string) bool {
+	if len(rev) != 40 {
+		return false
+	}
+	for _, c := range rev {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // isSSHURL reports whether a git URL is fetched over SSH rather than HTTPS —
@@ -702,6 +758,10 @@ type KustomizationSpec struct {
 	Path       string
 	DependsOn  []string
 	Substitute bool
+	// Vars are inline postBuild.substitute values (--set k=v).
+	Vars map[string]string
+	// Timeout and RetryInterval are left to Flux's defaults when zero.
+	Timeout, RetryInterval time.Duration
 }
 
 // SourceResult reports a registered source. SecretRef is the credential it
@@ -776,9 +836,13 @@ func AddSource(ctx context.Context, e Engine, s SourceSecretStore, spec SourceSp
 		func(ctx context.Context) (bool, string, error) { return e.SourceReady(ctx, spec.Type, spec.Name) }); err != nil {
 		return SourceResult{}, err
 	}
+	revision := spec.Revision
+	if spec.Commit != "" {
+		revision = spec.Commit
+	}
 	return SourceResult{
 		Source: spec.Name, Kind: spec.Type.FluxKind(), URL: spec.URL,
-		Revision: spec.Revision, SecretRef: spec.SecretRef,
+		Revision: revision, SecretRef: spec.SecretRef,
 	}, nil
 }
 
@@ -845,6 +909,10 @@ func AddKustomization(ctx context.Context, a Applier, spec KustomizationSpec) (K
 		SourceName: spec.Source,
 		DependsOn:  spec.DependsOn,
 		Substitute: spec.Substitute,
+		Vars:       spec.Vars,
+		Timeout:    spec.Timeout,
+
+		RetryInterval: spec.RetryInterval,
 	}
 	if err := a.ApplyReconcileRoot(ctx, root); err != nil {
 		return KustomizationResult{}, err
@@ -852,6 +920,47 @@ func AddKustomization(ctx context.Context, a Applier, spec KustomizationSpec) (K
 	return KustomizationResult{
 		Kustomization: spec.Name, SourceKind: kind, Source: spec.Source, Path: spec.Path,
 	}, nil
+}
+
+// ParseVarAssignments parses name=value pairs (--set) into substitution vars. A
+// name must be a valid Flux variable name; the value is everything after the
+// first "=", spaces included, and may be empty. A repeated name is rejected
+// rather than silently keeping one of them.
+func ParseVarAssignments(pairs []string) (map[string]string, error) {
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	vars := make(map[string]string, len(pairs))
+	for _, p := range pairs {
+		name, value, ok := strings.Cut(p, "=")
+		if !ok {
+			return nil, fmt.Errorf("--set %q: expected name=value", p)
+		}
+		if !IsVarName(name) {
+			return nil, fmt.Errorf("--set %q: %q is not a valid variable name "+
+				"(letters, digits and underscores, not starting with a digit)", p, name)
+		}
+		if _, dup := vars[name]; dup {
+			return nil, fmt.Errorf("--set %q: %q is set more than once", p, name)
+		}
+		vars[name] = value
+	}
+	return vars, nil
+}
+
+// IsVarName reports whether name is a valid Flux postBuild variable name:
+// ^[_[:alpha:]][_[:alpha:][:digit:]]*$, as Flux's own API validation requires.
+func IsVarName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, c := range name {
+		alpha := c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		if !alpha && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // RemoveKustomization deletes a Kustomization.

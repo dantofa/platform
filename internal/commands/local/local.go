@@ -238,6 +238,8 @@ func newLocalBootstrapCmd() *cobra.Command {
 				fluxcore.VarDNSZone:            dnsZone,
 				fluxcore.VarStorageClass:       fluxcore.StorageClassLocal,
 				fluxcore.VarEnv:                env,
+				fluxcore.VarPlatformVersion:    version.Version,
+				fluxcore.VarClusterType:        fluxcore.ClusterTypeLocal,
 			}
 			// kind has no cloud cost, so the cost dashboard's price constants are all
 			// zero — the ${...} keys still exist so substitution stays valid and the
@@ -351,7 +353,7 @@ func kubeconfigFlagHelp(what string) string {
 // target cluster's reconciler.
 func pushPlatform(ctx context.Context, client *localclient.KindClient, rec localcore.SourceReconciler, platformPath, name, tag string, registryPort int) (localcore.PushResult, error) {
 	if platformPath != "" {
-		return localcore.PushArtifact(ctx, client, rec, name, tag, platformPath, registryPort)
+		return localcore.PushArtifact(ctx, client, rec, name, tag, platformPath, registryPort, localcore.Provenance{})
 	}
 	return localcore.PushPlatformArtifact(ctx, client, rec, platform.Flux, version.Version, name, tag, registryPort)
 }
@@ -359,6 +361,7 @@ func pushPlatform(ctx context.Context, client *localclient.KindClient, rec local
 func newLocalPushCmd() *cobra.Command {
 	var (
 		path, name, tag, cluster, registryName string
+		sourceURL, revision                    string
 		registryPort                           int
 	)
 	cmd := &cobra.Command{
@@ -369,7 +372,10 @@ func newLocalPushCmd() *cobra.Command {
 			"create or update the matching OCIRepository on the cluster, pointed at the " +
 			"in-cluster registry, so no registry URL needs deriving. The source is " +
 			"skipped, with a note on stderr and a source_skipped reason in the result, when " +
-			"--cluster does not exist (the artifact is still published).",
+			"--cluster does not exist (the artifact is still published).\n\n" +
+			"The artifact is stamped with the current directory's git remote and commit. " +
+			"--source-url and --revision override them (e.g. to publish a component bundle " +
+			"under its own provenance); with both given, git is not needed at all.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -396,6 +402,10 @@ func newLocalPushCmd() *cobra.Command {
 			}
 
 			var result localcore.PushResult
+			if name == localcore.DefaultArtifactName && (sourceURL != "" || revision != "") {
+				return render.Fail(errors.New("--source-url/--revision do not apply to the platform artifact, " +
+					"which is stamped with the platform's own source and version"))
+			}
 			if path == "" && name == localcore.DefaultArtifactName {
 				// The platform artifact: the embedded tree, not the cwd's flux/.
 				result, err = pushPlatform(ctx, client, rec, "", name, tag, registryPort)
@@ -403,7 +413,8 @@ func newLocalPushCmd() *cobra.Command {
 				if path == "" {
 					path = localcore.DefaultArtifactPath
 				}
-				result, err = localcore.PushArtifact(ctx, client, rec, name, tag, path, registryPort)
+				result, err = localcore.PushArtifact(ctx, client, rec, name, tag, path, registryPort,
+					localcore.Provenance{Source: sourceURL, Revision: revision})
 			}
 			if err != nil {
 				return render.Fail(err)
@@ -433,6 +444,8 @@ func newLocalPushCmd() *cobra.Command {
 	f.StringVar(&cluster, "cluster", localcore.DefaultClusterName, "Local cluster to register the OCIRepository on.")
 	f.StringVar(&registryName, "registry-name", localcore.DefaultRegistryName, "In-cluster OCI registry name the OCIRepository pulls from.")
 	f.IntVar(&registryPort, "registry-port", localcore.DefaultRegistryPort, "Host port of the local registry.")
+	f.StringVar(&sourceURL, "source-url", "", "Source URL to stamp on the artifact (default: the checkout's origin remote).")
+	f.StringVar(&revision, "revision", "", "Revision to stamp on the artifact (default: <branch>@sha1:<commit> of the checkout).")
 	return cmd
 }
 

@@ -1,0 +1,11 @@
+---
+# Both substitution scopes: a component setting (inline postBuild.substitute)
+# and a cluster var (substituteFrom cluster-vars).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: greeting
+  namespace: component-fixture-a
+data:
+  greeting: ${fixture_greeting}
+  cluster: ${cluster_name}

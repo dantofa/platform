@@ -141,6 +141,24 @@ test ! -e "$probe/.github/workflows/preview.yml" || { echo "scaffolded next to a
 rm -rf "$probe"
 echo "  ok no second preview workflow"
 
+echo "--- a component package shares the profile without clashing ---"
+# The harness adds the fixture components the way a component plugin ships one:
+# everything under its own <name>/ directory. The platform's top-level files must
+# still be the platform's, and dctl must find the bundles through the profile's
+# symlinks, valid and in dependency order (no cluster needed for --dry-run).
+for f in cluster.just SKILL.md platform-sync.sh; do
+  test -e "$DEVBOX_PACKAGES_DIR/$f" || { echo "platform file $f missing from the profile"; exit 1; }
+done
+cmp -s .just/cluster.just "$DEVBOX_PACKAGES_DIR/cluster.just" \
+  || { echo "cluster.just in the profile is not the platform's"; exit 1; }
+for c in component-fixture-a component-fixture-b; do
+  test -f "$DEVBOX_PACKAGES_DIR/$c/component.yaml" || { echo "$c missing from the profile"; exit 1; }
+done
+plan="$(dctl component install --all --dry-run)"
+order="$(jq -r '[.install[].component] | join(",")' <<<"$plan")"
+test "$order" = "fixture-a,fixture-b" || { echo "unexpected plan: $plan"; exit 1; }
+echo "  ok platform files intact, bundles discovered in order ($order)"
+
 echo "--- just cluster … dispatch routes to the flat recipes ---"
 just --dry-run cluster verify backup 2>&1 | grep -q 'cluster-verify'
 just --dry-run cluster verify image-scan 2>&1 | grep -q 'cluster-verify'

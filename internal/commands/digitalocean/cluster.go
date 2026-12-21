@@ -440,6 +440,8 @@ func newClusterBootstrapCmd(token *string) *cobra.Command {
 				fluxcore.VarDNSZone:            dnsZone,
 				fluxcore.VarStorageClass:       fluxcore.StorageClassDOKS,
 				fluxcore.VarEnv:                env,
+				fluxcore.VarPlatformVersion:    platformversion.Version,
+				fluxcore.VarClusterType:        fluxcore.ClusterTypeDOKS,
 			}
 			// Per-cluster cost constants for the cost dashboard: price the cluster's
 			// worker size from the DO Sizes API (compute + included transfer); storage

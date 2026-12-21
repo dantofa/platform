@@ -1,0 +1,8 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: marker
+  namespace: component-fixture-b
+data:
+  installed-after: fixture-a

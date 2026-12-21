@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	componentcmd "github.com/dantofa/platform/internal/commands/component"
 	"github.com/dantofa/platform/internal/commands/digitalocean"
 	fluxcmd "github.com/dantofa/platform/internal/commands/flux"
 	"github.com/dantofa/platform/internal/commands/local"
@@ -39,6 +40,7 @@ func NewRootCmd() *cobra.Command {
 	}
 	root.SetVersionTemplate("{{.Version}}\n")
 
+	root.AddCommand(componentcmd.NewCmd())
 	root.AddCommand(digitalocean.NewCmd())
 	root.AddCommand(fluxcmd.NewCmd())
 	root.AddCommand(local.NewCmd())

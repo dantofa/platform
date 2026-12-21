@@ -20,6 +20,8 @@ type fakeLocalAPI struct {
 	pushedFile string // content of flux/cluster/a.yaml at push time
 	pushedSrc  string
 	pushedRev  string
+	pushedTree map[string]string // every file under the pushed path, by relative path
+	gitErr     error             // GitProvenance fails (not a repository)
 }
 
 func (f *fakeLocalAPI) List(context.Context) ([]string, error) { return f.clusters, nil }
@@ -38,6 +40,9 @@ func (f *fakeLocalAPI) RegistryIP(context.Context, string) (string, error) {
 }
 
 func (f *fakeLocalAPI) GitProvenance(context.Context) (string, string, error) {
+	if f.gitErr != nil {
+		return "", "", f.gitErr
+	}
 	return "file:///repo", "main@sha1:abc", nil
 }
 
@@ -47,6 +52,20 @@ func (f *fakeLocalAPI) PushArtifact(_ context.Context, url, path, source, revisi
 		f.pushedFile = string(b)
 	}
 	f.pushedURL = url
+	f.pushedTree = map[string]string{}
+	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(path, p)
+		if d.Type()&os.ModeSymlink != 0 {
+			f.pushedTree[rel] = "SYMLINK"
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		f.pushedTree[rel] = string(b)
+		return nil
+	})
 	return nil
 }
 
@@ -150,7 +169,7 @@ func TestDeleteClusterRemovesKubeconfig(t *testing.T) {
 
 func TestPushArtifactAssemblesAndReconciles(t *testing.T) {
 	f, rec := &fakeLocalAPI{}, &fakeReconciler{}
-	res, err := PushArtifact(context.Background(), f, rec, DefaultArtifactName, "latest", "flux/", 5001)
+	res, err := PushArtifact(context.Background(), f, rec, DefaultArtifactName, "latest", "flux/", 5001, Provenance{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +184,7 @@ func TestPushArtifactAssemblesAndReconciles(t *testing.T) {
 // No cluster means no reconciler: the push publishes and skips the reconcile,
 // rather than running it against whatever the ambient kubeconfig selects.
 func TestPushArtifactWithoutClusterSkipsReconcile(t *testing.T) {
-	res, err := PushArtifact(context.Background(), &fakeLocalAPI{}, nil, "auth", "latest", "flux/", 5001)
+	res, err := PushArtifact(context.Background(), &fakeLocalAPI{}, nil, "auth", "latest", "flux/", 5001, Provenance{})
 	if err != nil || res.Reconciled != "" || res.Artifact != "localhost:5001/auth:latest" {
 		t.Fatalf("got %+v err %v", res, err)
 	}
@@ -174,7 +193,7 @@ func TestPushArtifactWithoutClusterSkipsReconcile(t *testing.T) {
 // The reconcile is best-effort: its failure leaves Reconciled empty, not the push failed.
 func TestPushArtifactReconcileFailureIsNotFatal(t *testing.T) {
 	rec := &fakeReconciler{err: errors.New("no such OCIRepository")}
-	res, err := PushArtifact(context.Background(), &fakeLocalAPI{}, rec, "auth", "latest", "flux/", 5001)
+	res, err := PushArtifact(context.Background(), &fakeLocalAPI{}, rec, "auth", "latest", "flux/", 5001, Provenance{})
 	if err != nil || res.Reconciled != "" {
 		t.Fatalf("got %+v err %v", res, err)
 	}
