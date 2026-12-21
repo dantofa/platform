@@ -128,6 +128,28 @@ components-e2e:
     "$tmp/list.json" >/dev/null || fail "list: $(cat "$tmp/list.json")"
   echo "ok: list shows both, Ready"
 
+  # The registry path (#127): fixture-a moves from its local push to the artifact
+  # the publish-fixture job published and signed, read from the registry alone.
+  if [ -n "${COMPONENT_OCI_REF:-}" ]; then
+    digest="${COMPONENT_OCI_REF#*@}"
+    DCTL_REGISTRY_TOKEN="${COMPONENT_OCI_TOKEN:-}" dctl component install "oci://$COMPONENT_OCI_REF" \
+      --wait --timeout 10m >"$tmp/oci.json"
+    jq -e --arg d "$digest" '.digest == $d and .component == "fixture-a"' "$tmp/oci.json" >/dev/null \
+      || fail "registry install: $(cat "$tmp/oci.json")"
+    src() { kubectl -n flux-system get ocirepository fixture-a -o "jsonpath=$1"; }
+    [ "$(src '{.spec.ref.digest}')" = "$digest" ] || fail "source not pinned to the digest: $(src '{.spec.ref}')"
+    [ "$(src '{.spec.verify.provider}')" = cosign ] || fail "source not verified: $(src '{.spec.verify}')"
+    [ "$(src '{.status.conditions[?(@.type=="SourceVerified")].status}')" = True ] \
+      || fail "signature not verified: $(src '{.status.conditions}')"
+    if [ -n "${COMPONENT_OCI_TOKEN:-}" ]; then
+      [ "$(src '{.spec.secretRef.name}')" = fixture-a-auth ] || fail "no pull secret: $(src '{.spec}')"
+    fi
+    [ "$(greeting greeting)" = "Hello from e2e" ] || fail "moving to the registry dropped the setting: $(greeting greeting)"
+    echo "ok: fixture-a installed from its signed registry artifact, setting kept"
+  else
+    echo "skip: no COMPONENT_OCI_REF, so no registry install"
+  fi
+
   expect_fail "uninstall without --yes" "--yes" component uninstall fixture-b
   expect_fail "uninstalling a required component" "required by fixture-b" component uninstall fixture-a --yes
   dctl component uninstall fixture-b --yes >/dev/null

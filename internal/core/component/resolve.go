@@ -219,10 +219,12 @@ func Order(bundles []Bundle, installed map[string]bool) ([]Bundle, error) {
 
 // PlanEntry is one component a dry run would install, in order.
 type PlanEntry struct {
-	Component string   `json:"component"`
-	Revision  string   `json:"revision"`
-	Dir       string   `json:"dir"`
-	Requires  []string `json:"requires,omitempty"`
+	Component string `json:"component"`
+	Revision  string `json:"revision"`
+	Dir       string `json:"dir,omitempty"`
+	// Artifact is the registry artifact a registry bundle installs from.
+	Artifact string   `json:"artifact,omitempty"`
+	Requires []string `json:"requires,omitempty"`
 }
 
 // Plan is what install would do without a cluster: every bundle validated (they
@@ -258,6 +260,9 @@ func DryRun(bundles []Bundle) (Plan, error) {
 			Component: b.Manifest.Metadata.Name, Revision: b.Manifest.Spec.Source.Revision,
 			Dir: b.Dir, Requires: b.Manifest.Spec.Requires.Components,
 		})
+		if b.Remote != nil {
+			plan.Install[len(plan.Install)-1].Artifact = b.Remote.String()
+		}
 	}
 	for n := range assumed {
 		plan.Assumed = append(plan.Assumed, n)

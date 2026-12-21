@@ -231,6 +231,7 @@ type fakeCluster struct {
 	// LastAppliedRevision unless stale is set (Flux has not caught up yet).
 	revision string
 	stale    bool
+	secrets  map[string][]byte
 }
 
 func newFakeCluster(clusterType string) *fakeCluster {
@@ -244,7 +245,23 @@ func newFakeCluster(clusterType string) *fakeCluster {
 		},
 		sources: map[string]fluxcore.SourceSpec{},
 		srcMeta: map[string]map[string]string{},
+		secrets: map[string][]byte{},
 	}
+}
+
+func (f *fakeCluster) SecretExists(_ context.Context, _, name string) (bool, error) {
+	_, ok := f.secrets[name]
+	return ok, nil
+}
+
+func (f *fakeCluster) ApplySecret(_ context.Context, _, name string, _ map[string][]byte, _ map[string]string) error {
+	f.secrets[name] = []byte("opaque")
+	return nil
+}
+
+func (f *fakeCluster) ApplyDockerConfigSecret(_ context.Context, _, name string, config []byte) error {
+	f.secrets[name] = config
+	return nil
 }
 
 func (f *fakeCluster) ClusterVars(context.Context) (map[string]string, bool, error) {
@@ -638,6 +655,22 @@ func TestFixturesAreValid(t *testing.T) {
 	}
 	if !slices.Equal(names(ordered), []string{"fixture-a", "fixture-b"}) {
 		t.Fatalf("got %v", names(ordered))
+	}
+}
+
+func TestStageFluxRefusesCycles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, FluxDir, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, FluxDir), filepath.Join(dir, FluxDir, "a", "loop")); err != nil {
+		t.Fatal(err)
+	}
+	if err := StageFlux(dir, t.TempDir()); err == nil {
+		t.Fatal("a symlink cycle must fail, not recurse forever")
+	}
+	if err := StageFlux(t.TempDir(), t.TempDir()); err == nil {
+		t.Fatal("a bundle without flux/ must fail")
 	}
 }
 

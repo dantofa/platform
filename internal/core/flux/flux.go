@@ -600,7 +600,13 @@ type SourceSpec struct {
 	Revision string
 	// Commit pins a git source to one commit (ref.commit) instead of tracking
 	// Revision as a branch. Git only; a full 40-hex SHA.
-	Commit   string
+	Commit string
+	// Digest pins an OCI source to one manifest digest (ref.digest,
+	// "sha256:<hex>") instead of tracking Revision as a tag. OCI only.
+	Digest string
+	// Verify makes Flux check the artifact's cosign signature before using it.
+	// OCI only.
+	Verify   *KeylessIdentity
 	Insecure bool
 	// Labels and Annotations are set on the source's metadata.
 	Labels, Annotations map[string]string
@@ -618,6 +624,15 @@ type SourceSpec struct {
 	// Username is the basic-auth user paired with Token. Empty defaults to
 	// DefaultSourceUsername, which is what a forge expects alongside a PAT.
 	Username string
+}
+
+// KeylessIdentity is who must have signed an OCI artifact, for keyless cosign
+// verification: anchored regular expressions over the signing certificate's OIDC
+// issuer and subject (for GitHub Actions, the issuer is its token service and the
+// subject the signing workflow's URL and ref).
+type KeylessIdentity struct {
+	Issuer  string
+	Subject string
 }
 
 // SourceAuth defaults and conventions for an authenticated source.
@@ -655,6 +670,22 @@ func (s SourceSpec) BasicAuthUsername() string {
 // Validate rejects source specs whose auth fields cannot be honoured, before
 // anything is written to the cluster.
 func (s SourceSpec) Validate() error {
+	if s.Digest != "" {
+		if s.Type != SourceOCI {
+			return fmt.Errorf("a digest pin (%q) applies to OCI sources only", s.Digest)
+		}
+		if !IsDigest(s.Digest) {
+			return fmt.Errorf("digest %q is not a sha256:<64 hex> manifest digest", s.Digest)
+		}
+	}
+	if s.Verify != nil {
+		if s.Type != SourceOCI {
+			return errors.New("signature verification applies to OCI sources only")
+		}
+		if s.Verify.Issuer == "" || s.Verify.Subject == "" {
+			return errors.New("keyless verification needs both an issuer and a subject to match")
+		}
+	}
 	if s.Commit != "" {
 		if s.Type != SourceGit {
 			return fmt.Errorf("a commit pin (%q) applies to git sources only", s.Commit)
@@ -688,6 +719,21 @@ func IsCommitSHA(rev string) bool {
 		return false
 	}
 	for _, c := range rev {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// IsDigest reports whether d is a sha256 OCI digest, "sha256:" plus 64
+// lowercase hex characters: what an OCIRepository's ref.digest needs.
+func IsDigest(d string) bool {
+	hex, ok := strings.CutPrefix(d, "sha256:")
+	if !ok || len(hex) != 64 {
+		return false
+	}
+	for _, c := range hex {
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
@@ -837,8 +883,11 @@ func AddSource(ctx context.Context, e Engine, s SourceSecretStore, spec SourceSp
 		return SourceResult{}, err
 	}
 	revision := spec.Revision
-	if spec.Commit != "" {
+	switch {
+	case spec.Commit != "":
 		revision = spec.Commit
+	case spec.Digest != "":
+		revision = spec.Digest
 	}
 	return SourceResult{
 		Source: spec.Name, Kind: spec.Type.FluxKind(), URL: spec.URL,

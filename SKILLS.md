@@ -349,9 +349,19 @@ dctl local cluster push --name <app> # then your own payload
   `install_components: false`).
 - **How the source gets there.** On kind, dctl pushes the bundle's `flux/` tree to the
   kind registry, stamped with the component's own repository and revision, so it works
-  from any directory, even one that is not a git repository. On DOKS, it creates a
-  `GitRepository` pinned to the component's commit. A bundle from a dirty local build
-  can go to kind but is refused on DOKS, because there is no commit to pin.
+  offline and from any directory, even one that is not a git repository. On DOKS, a
+  component that publishes to a registry (`spec.source.oci`) is pulled from there: the
+  artifact tagged with the bundle's revision, pinned to its digest, its cosign
+  signature verified by Flux. Otherwise DOKS gets a `GitRepository` pinned to the
+  component's commit. A bundle from a dirty local build can go to kind but is refused
+  on DOKS, because there is no commit to pin.
+- **Straight from the registry.** `dctl component install oci://ghcr.io/dantofa/auth@sha256:…`
+  (or `:<commit>`, resolved and pinned) installs a published component with no bundle,
+  reading its `component.yaml` from the artifact, on any cluster type. Useful in CI and
+  for clusters managed outside a leaf repo. Private packages take `--token` (or
+  `$DCTL_REGISTRY_TOKEN`): dctl reads with it and mints the source's pull secret. Like
+  `flux source create`, the flag is declarative: a re-install without it drops the
+  secret reference.
 - **Requirements are checked first.** If the cluster's platform is too old (by
   `platform_version`), a required platform layer is missing, or a required component
   is not installed, the install fails by name before anything is written. A cluster
@@ -386,6 +396,7 @@ spec:
     url: https://github.com/dantofa/auth
     revision: "<self.rev>"       # written by your flake; QUOTE it (an all-digit SHA is a YAML number)
     # path: components/auth      # only if the bundle is not at the repository root
+    oci: ghcr.io/dantofa/auth    # optional: where publish-component.yml pushes it (no tag)
   requires:
     platform: ">=2026.12.21"     # the CalVer date of the platform commit you need
     layers: [ingress, eso-config, cnpg-backup-destination, tofu-controller-policies, kro]
@@ -416,6 +427,36 @@ spec:
   component's own.
 - **Validate locally**: `dctl component install --dry-run <dir>`.
 
+**Publishing to a registry.** Call the platform's reusable workflow on every push to
+master, so the artifact for a commit exists before any cluster installs it:
+
+```yaml
+on:
+  push:
+    branches: [master]
+permissions: {}
+jobs:
+  publish:
+    permissions: { contents: read, packages: write, id-token: write }
+    uses: dantofa/platform/.github/workflows/publish-component.yml@<sha>
+    # with: { path: ., repository: ghcr.io/dantofa/auth }   # defaults: repo root, spec.source.oci
+```
+
+- It runs `dctl component publish` (your devbox's dctl): the bundle's `flux/` tree plus
+  `component.yaml`, stamped with the repository, commit and registry repository, pushed
+  as a Flux artifact tagged with the commit SHA. Then it signs the digest keyless with
+  cosign and verifies the signature. It outputs `ref` and `digest`.
+- **Only that workflow's signature is accepted.** Install has Flux verify the artifact
+  was signed by `dantofa/platform/.github/workflows/publish-component.yml` via GitHub
+  OIDC. An artifact pushed any other way is published but never installs.
+- **The digest is not committed anywhere.** Your bundle names only the repository; install
+  resolves the tag of the bundle's revision to a digest and pins that. A revision whose
+  publish has not finished fails by name ("is not published").
+- **A new ghcr.io package is private.** Make it public once in the package settings, or
+  install with `--token`.
+- `oci` holds no tag. A `@sha256:…` pin is allowed but unusual, since a commit cannot
+  name its own artifact.
+
 **Conventions.** These came out of building auth's plugin and are easy to get wrong:
 
 - **Unique profile paths.** Ship everything under `<name>/` in the profile. The
@@ -433,8 +474,9 @@ spec:
   justfile `import` shares one namespace with the leaf's own `deploy`, `verify` and so on.
 - **Stable names are the contract.** Root names and CRD kinds are what leaves depend
   on, the same contract `kro.yaml` states for the platform's layers.
-- **Public source.** Install registers your source without a credential, so the
-  repository must be publicly readable (registry-published artifacts are #127).
+- **Public source, or a registry token.** A git source is registered without a
+  credential, so the repository must be publicly readable. A registry artifact can be
+  private, given `--token` at install.
 
 ## Cluster lifecycle
 

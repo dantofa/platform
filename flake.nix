@@ -81,7 +81,7 @@
           # runs); run that standalone after any other go.sum change, and after
           # importing a package not used before -- even from a module already in
           # go.mod: the vendor tree holds only imported packages.
-          vendorHash = "sha256-CCvs9RTXKPG0OqPDheF98RVU+V6QiEAf+uLza7sKinE=";
+          vendorHash = "sha256-Ve0ioIS3a15/c5u/HxbniIVKG8jw9BgFNevGMav9NRE=";
 
           subPackages = [ "cmd/dctl" ];
           env.CGO_ENABLED = "0";

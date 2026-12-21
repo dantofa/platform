@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -108,5 +109,53 @@ func TestCreateSourcesAreDeclarative(t *testing.T) {
 	tag, _, _ := unstructured.NestedString(oci.Object, "spec", "ref", "tag")
 	if !insecure || tag != "latest" {
 		t.Errorf("OCIRepository spec = %v", oci.Object["spec"])
+	}
+}
+
+func TestCreateOCISourcePinsDigestAndVerifies(t *testing.T) {
+	ctx := context.Background()
+	c := ociClient()
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	if err := c.CreateOCISource(ctx, fluxcore.SourceSpec{
+		Name: "auth", URL: "oci://ghcr.io/dantofa/auth", Revision: "ignored", Digest: digest,
+		Verify: &fluxcore.KeylessIdentity{Issuer: "^issuer$", Subject: "^subject$"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.dyn.Resource(ociRepositoryGVR).Namespace("flux-system").Get(ctx, "auth", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _, _ := unstructured.NestedStringMap(got.Object, "spec", "ref")
+	if len(ref) != 1 || ref["digest"] != digest {
+		t.Errorf("ref = %v, want only the digest", ref)
+	}
+	provider, _, _ := unstructured.NestedString(got.Object, "spec", "verify", "provider")
+	ids, _, _ := unstructured.NestedSlice(got.Object, "spec", "verify", "matchOIDCIdentity")
+	if provider != "cosign" || len(ids) != 1 {
+		t.Fatalf("verify = %v", got.Object["spec"])
+	}
+	if id := ids[0].(map[string]any); id["issuer"] != "^issuer$" || id["subject"] != "^subject$" {
+		t.Errorf("identity = %v", id)
+	}
+}
+
+// A re-apply must not strip the controller's finalizer: without it, deleting
+// the root skips Flux's garbage collection.
+func TestReplaceKeepsFinalizers(t *testing.T) {
+	ctx := context.Background()
+	existing := ociRepository()
+	existing.SetName("auth")
+	existing.SetFinalizers([]string{"finalizers.fluxcd.io"})
+	c := ociClient(existing)
+	if err := c.CreateOCISource(ctx, fluxcore.SourceSpec{Name: "auth", URL: "oci://x/auth", Revision: "latest"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.dyn.Resource(ociRepositoryGVR).Namespace("flux-system").Get(ctx, "auth", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := got.GetFinalizers(); len(f) != 1 || f[0] != "finalizers.fluxcd.io" {
+		t.Fatalf("finalizers = %v", f)
 	}
 }

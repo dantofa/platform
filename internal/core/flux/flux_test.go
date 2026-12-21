@@ -1116,6 +1116,28 @@ func TestSourceSpecCommitValidation(t *testing.T) {
 	}
 }
 
+func TestSourceSpecDigestAndVerifyValidation(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	id := &KeylessIdentity{Issuer: "^i$", Subject: "^s$"}
+	cases := map[string]struct {
+		spec SourceSpec
+		ok   bool
+	}{
+		"oci digest":     {SourceSpec{Type: SourceOCI, URL: "oci://x/y", Digest: digest}, true},
+		"oci verified":   {SourceSpec{Type: SourceOCI, URL: "oci://x/y", Digest: digest, Verify: id}, true},
+		"short digest":   {SourceSpec{Type: SourceOCI, URL: "oci://x/y", Digest: digest[:20]}, false},
+		"no algorithm":   {SourceSpec{Type: SourceOCI, URL: "oci://x/y", Digest: strings.Repeat("ab", 32)}, false},
+		"git digest":     {SourceSpec{Type: SourceGit, URL: "https://x/y", Digest: digest}, false},
+		"git verify":     {SourceSpec{Type: SourceGit, URL: "https://x/y", Verify: id}, false},
+		"empty identity": {SourceSpec{Type: SourceOCI, URL: "oci://x/y", Verify: &KeylessIdentity{Issuer: "^i$"}}, false},
+	}
+	for name, c := range cases {
+		if err := c.spec.Validate(); (err == nil) != c.ok {
+			t.Errorf("%s: Validate() = %v, want ok=%v", name, err, c.ok)
+		}
+	}
+}
+
 func TestParseVarAssignments(t *testing.T) {
 	got, err := ParseVarAssignments([]string{"auth_org=Dantofa Org", "empty=", "eq=a=b"})
 	if err != nil {
