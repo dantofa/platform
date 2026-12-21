@@ -1,0 +1,135 @@
+---
+name: publish-component
+# Reusable workflow (`workflow_call`) for components (dantofa/auth, ...): publish
+# the component's bundle -- its flux/ tree plus component.yaml -- to its registry
+# repository as a Flux artifact tagged with the commit, sign it keyless with
+# cosign through GitHub OIDC, and verify the signature. `dctl component install`
+# pins the artifact by digest and has Flux verify it was signed by THIS workflow
+# (component.SignerSubject), so publishing any other way produces an artifact no
+# cluster will install.
+#
+# The digest never needs committing back: a bundle names only the repository
+# (spec.source.oci), and install resolves the tag of the bundle's own revision to
+# its digest at install time -- so publish on every push to master, before any
+# cluster installs that commit.
+#
+# Caller:
+#
+#   on:
+#     push:
+#       branches: [master]
+#   permissions: {}
+#   jobs:
+#     publish:
+#       permissions: { contents: read, packages: write, id-token: write }
+#       uses: dantofa/platform/.github/workflows/publish-component.yml@<sha>
+#
+# A new ghcr.io package is private: make it public once (package settings), or
+# install with a pull credential (`dctl component install --token`).
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: The bundle directory (holding component.yaml and flux/), relative to the repository.
+        type: string
+        default: "."
+      repository:
+        description: >-
+          Registry repository to publish to (e.g. ghcr.io/dantofa/auth). Defaults to the
+          manifest's spec.source.oci.
+        type: string
+        default: ""
+      revision:
+        description: Commit SHA to publish as (also the tag). Defaults to the pushed commit.
+        type: string
+        default: ""
+      dctl:
+        description: >-
+          Command that runs dctl. The default uses the devbox environment, whose platform
+          plugin pins the dctl the component builds against.
+        type: string
+        default: devbox run -- dctl
+    outputs:
+      ref:
+        description: The published artifact, repository@sha256:... (signed).
+        value: ${{ jobs.publish.outputs.ref }}
+      digest:
+        description: The artifact's manifest digest.
+        value: ${{ jobs.publish.outputs.digest }}
+permissions: {}
+env:
+  FORCE_COLOR: ""
+  NO_COLOR: "1"
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # push the artifact and its signature to ghcr.io
+      id-token: write # keyless signing: the OIDC token cosign trades for a certificate
+    outputs:
+      ref: ${{ steps.publish.outputs.ref }}
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        with:
+          # Pinned: v3.25.0 (2026-12-10) breaks cache-nix-action v7's store-db merge
+          # ("table ValidPaths has 9 columns but 10 values were supplied").
+          source-tag: v3.24.5
+
+      - name: Install devbox
+        if: startsWith(inputs.dctl, 'devbox')
+        run: nix profile install nixpkgs#devbox
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Inputs arrive in env vars, never interpolated into the script text, so a
+      # crafted input cannot break out of the shell command. The token reaches
+      # dctl through its environment, not its command line.
+      - name: Publish the component
+        id: publish
+        env:
+          DCTL: ${{ inputs.dctl }}
+          BUNDLE: ${{ inputs.path }}
+          REPOSITORY: ${{ inputs.repository }}
+          REVISION: ${{ inputs.revision || github.sha }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+          REGISTRY_USERNAME: ${{ github.actor }}
+          DCTL_REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=(component publish "$BUNDLE" --revision "$REVISION" --source-url "$SOURCE_URL"
+            --username "$REGISTRY_USERNAME")
+          if [ -n "$REPOSITORY" ]; then args+=(--repository "$REPOSITORY"); fi
+          # shellcheck disable=SC2016 # $@ expands in the inner shell
+          bash -c "$DCTL"' "$@"' dctl "${args[@]}" | tee "$RUNNER_TEMP/published.json"
+          jq -r '"ref=\(.ref)", "digest=\(.digest)"' "$RUNNER_TEMP/published.json" >> "$GITHUB_OUTPUT"
+
+      - name: Sign the artifact
+        env:
+          REF: ${{ steps.publish.outputs.ref }}
+          REGISTRY_USERNAME: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$TOKEN" | cosign login "${REF%%/*}" -u "$REGISTRY_USERNAME" --password-stdin
+          cosign sign --yes "$REF"
+
+      # The same identity Flux matches on install (component.SignerIssuer and
+      # SignerSubject), so an artifact this verifies is one a cluster accepts.
+      - name: Verify the signature
+        env:
+          REF: ${{ steps.publish.outputs.ref }}
+        run: >-
+          cosign verify "$REF"
+          --certificate-oidc-issuer-regexp '^https://token\.actions\.githubusercontent\.com$'
+          --certificate-identity-regexp '^https://github\.com/dantofa/platform/\.github/workflows/publish-component\.yml@.+$'
+          > /dev/null

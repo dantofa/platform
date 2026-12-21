@@ -84,6 +84,12 @@ type Source struct {
 	// It prefixes root paths on a git source only: the OCI artifact is the
 	// bundle's own flux/ tree.
 	Path string `json:"path,omitempty"`
+	// OCI is the registry repository the component publishes to with the
+	// platform's publish-component workflow (ghcr.io/dantofa/<name>), optionally
+	// pinned @sha256:.... When set, a DOKS install pulls the signed artifact
+	// tagged with Revision, pinned to its digest and verified, instead of cloning
+	// the repository at that commit. Kind still publishes the bundle locally.
+	OCI string `json:"oci,omitempty"`
 }
 
 // Requires is what must be on the cluster before the component is installed.
@@ -223,6 +229,11 @@ func (m Manifest) Validate() error {
 	if src.Path != "" && !cleanRelative(src.Path) {
 		add("spec.source.path %q must be a relative path inside the repository", src.Path)
 	}
+	if src.OCI != "" {
+		if err := validateOCI(src.OCI); err != nil {
+			add("spec.source.oci: %v", err)
+		}
+	}
 
 	req := m.Spec.Requires
 	if req.Platform != "" {
@@ -348,11 +359,15 @@ func (m Manifest) gitPath(r Root) string {
 	return "./" + path.Join(m.Spec.Source.Path, strings.TrimPrefix(r.Path, "./"))
 }
 
-// Bundle is a component on disk: its manifest and the directory holding it
-// (and its flux/ tree).
+// Bundle is a component to install: its manifest and either the directory
+// holding it (and its flux/ tree) or, for one read from a registry, the
+// artifact it came from.
 type Bundle struct {
 	Dir      string
 	Manifest Manifest
+	// Remote is the digest-pinned artifact a registry bundle was read from
+	// (LoadRemote); nil for a bundle on disk.
+	Remote *Reference
 }
 
 // LoadBundle reads and validates dir/component.yaml.

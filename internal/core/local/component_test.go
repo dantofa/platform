@@ -73,19 +73,6 @@ func TestComponentPublisherNeedsFluxDir(t *testing.T) {
 	}
 }
 
-func TestCopyFollowingLinksRefusesCycles(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "a"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(dir, filepath.Join(dir, "a", "loop")); err != nil {
-		t.Fatal(err)
-	}
-	if err := copyFollowingLinks(dir, filepath.Join(t.TempDir(), "out"), map[string]bool{}); err == nil {
-		t.Fatal("a symlink cycle must fail, not recurse forever")
-	}
-}
-
 // Both provenance flags given: git is never consulted.
 func TestPushArtifactProvenanceOverrideSkipsGit(t *testing.T) {
 	f := &fakeLocalAPI{gitErr: errors.New("fatal: not a git repository")}

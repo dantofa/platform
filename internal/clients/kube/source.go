@@ -82,14 +82,21 @@ func gitRef(spec fluxcore.SourceSpec) map[string]any {
 }
 
 // CreateOCISource registers (create-or-replace) an OCIRepository at the spec's
-// tag. spec.Insecure allows a plain-HTTP registry (the in-cluster kind
+// tag, or pinned to spec.Digest when set, verifying the artifact's keyless
+// cosign signature when spec.Verify is set. spec.Insecure allows a plain-HTTP registry (the in-cluster kind
 // registry); the secretRef must name a kubernetes.io/dockerconfigjson Secret.
 // Implements fluxcore.Engine.
 func (c *Client) CreateOCISource(ctx context.Context, spec fluxcore.SourceSpec) error {
 	s := map[string]any{
 		"interval": sourceInterval,
 		"url":      spec.URL,
-		"ref":      map[string]any{"tag": spec.Revision},
+		"ref":      ociRef(spec),
+	}
+	if v := spec.Verify; v != nil {
+		s["verify"] = map[string]any{
+			"provider":          "cosign",
+			"matchOIDCIdentity": []any{map[string]any{"issuer": v.Issuer, "subject": v.Subject}},
+		}
 	}
 	if spec.Insecure {
 		s["insecure"] = true
@@ -98,6 +105,15 @@ func (c *Client) CreateOCISource(ctx context.Context, spec fluxcore.SourceSpec) 
 		s["secretRef"] = map[string]any{"name": spec.SecretRef}
 	}
 	return c.replace(ctx, ociRepositoryGVR, "OCIRepository", spec.Name, s, spec.Labels, spec.Annotations)
+}
+
+// ociRef is an OCIRepository's ref: the digest pin when there is one, else the
+// tag.
+func ociRef(spec fluxcore.SourceSpec) map[string]any {
+	if spec.Digest != "" {
+		return map[string]any{"digest": spec.Digest}
+	}
+	return map[string]any{"tag": spec.Revision}
 }
 
 // SourceReady reports whether a source has reconciled its current spec and is
@@ -142,6 +158,9 @@ func (c *Client) DeleteKustomization(ctx context.Context, name string) error {
 // longer passes -- a secretRef dropped on a later call -- is removed, even one
 // another field manager (the flux CLI, before dctl wrote these itself) set.
 // Labels and annotations are replaced the same way (nil clears them).
+// Finalizers are the exception: they belong to the controllers, and dropping
+// Flux's would let a later delete skip its garbage collection (a root deleted
+// without one orphans everything it applied instead of pruning it).
 func (c *Client) replace(ctx context.Context, gvr schema.GroupVersionResource, kind, name string, spec map[string]any, labels, annotations map[string]string) error {
 	obj := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
 	obj.SetAPIVersion(gvr.GroupVersion().String())
@@ -161,6 +180,7 @@ func (c *Client) replace(ctx context.Context, gvr schema.GroupVersionResource, k
 		return err
 	}
 	obj.SetResourceVersion(existing.GetResourceVersion())
+	obj.SetFinalizers(existing.GetFinalizers())
 	_, err = ri.Update(ctx, obj, metav1.UpdateOptions{})
 	return err
 }

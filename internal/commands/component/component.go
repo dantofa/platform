@@ -14,6 +14,7 @@ import (
 
 	"github.com/dantofa/platform/internal/clients/kube"
 	localclient "github.com/dantofa/platform/internal/clients/local"
+	"github.com/dantofa/platform/internal/clients/registry"
 	componentcore "github.com/dantofa/platform/internal/core/component"
 	fluxcore "github.com/dantofa/platform/internal/core/flux"
 	localcore "github.com/dantofa/platform/internal/core/local"
@@ -22,6 +23,27 @@ import (
 
 // packagesDirEnv is where `--all` looks for bundles: the devbox profile.
 const packagesDirEnv = "DEVBOX_PACKAGES_DIR"
+
+// tokenEnv is the registry token's fallback, so CI need not put it on a command
+// line.
+const tokenEnv = "DCTL_REGISTRY_TOKEN"
+
+// creds are the registry credential flags shared by install and publish.
+type creds struct{ username, token string }
+
+func (c *creds) flags(cmd *cobra.Command, use string) {
+	cmd.Flags().StringVar(&c.token, "token", "", "Registry token "+use+" (default $"+tokenEnv+"); "+
+		"without one, the Docker keychain (~/.docker/config.json) or an anonymous pull.")
+	cmd.Flags().StringVar(&c.username, "username", "", "Username paired with --token (ghcr.io ignores it).")
+}
+
+func (c *creds) resolve() componentcore.Credentials {
+	token := c.token
+	if token == "" {
+		token = os.Getenv(tokenEnv)
+	}
+	return componentcore.Credentials{Username: c.username, Password: token}
+}
 
 // target is how a command reaches the cluster: a local kind cluster by name
 // (--cluster), else a kubeconfig. The registry flags only matter on kind, where
@@ -70,7 +92,7 @@ func NewCmd() *cobra.Command {
 	f.StringVar(&t.cluster, "cluster", "", "Local (kind) cluster to target by name, instead of --kubeconfig.")
 	f.StringVar(&t.registryName, "registry-name", localcore.DefaultRegistryName, "Local only: the in-cluster OCI registry name.")
 	f.IntVar(&t.registryPort, "registry-port", localcore.DefaultRegistryPort, "Local only: the registry's host port.")
-	cmd.AddCommand(newInstallCmd(t), newListCmd(t), newUninstallCmd(t))
+	cmd.AddCommand(newInstallCmd(t), newListCmd(t), newUninstallCmd(t), newPublishCmd())
 	return cmd
 }
 
@@ -82,12 +104,20 @@ func newInstallCmd(t *target) *cobra.Command {
 		wait       bool
 		dryRun     bool
 		timeout    time.Duration
+		cred       creds
 	)
 	cmd := &cobra.Command{
-		Use:   "install [dir]",
-		Short: "Install or update a component from its bundle directory. Idempotent.",
+		Use:   "install [dir | oci://repository@sha256:...]",
+		Short: "Install or update a component from its bundle directory or registry artifact. Idempotent.",
 		Long: "Install the component whose component.yaml is in dir, or with --all every " +
 			"bundle in $" + packagesDirEnv + " plus each --from dir, in dependency order.\n\n" +
+			"An oci:// reference installs a component published by the platform's " +
+			"publish-component workflow straight from its registry, reading component.yaml " +
+			"from the artifact: no bundle needed, on any cluster type. A :tag is resolved and " +
+			"pinned to its digest. On DOKS, a bundle whose manifest sets spec.source.oci also " +
+			"installs that registry artifact (its revision's tag) rather than cloning git. " +
+			"Registry artifacts are pinned by digest and their cosign signature is verified " +
+			"by Flux.\n\n" +
 			"A setting takes its value from --set name=value, else its env variable, else " +
 			"the value already installed -- so a re-install without them keeps it. --unset " +
 			"name clears one.\n\n" +
@@ -110,11 +140,17 @@ func newInstallCmd(t *target) *cobra.Command {
 			}
 			opts := componentcore.InstallOptions{
 				Set: set, Unset: unsets, Env: os.Getenv, Wait: wait, Timeout: timeout,
+				Registry: registry.Client{}, Creds: cred.resolve(),
 			}
 			var bundles []componentcore.Bundle
-			if all {
+			switch {
+			case all:
 				bundles, err = componentcore.Discover(os.Getenv(packagesDirEnv), from)
-			} else {
+			case componentcore.IsRemote(args[0]):
+				var b componentcore.Bundle
+				b, err = componentcore.LoadRemote(ctx, opts.Registry, args[0], opts.Creds)
+				bundles = []componentcore.Bundle{b}
+			default:
 				var b componentcore.Bundle
 				b, err = componentcore.LoadBundle(args[0])
 				bundles = []componentcore.Bundle{b}
@@ -159,6 +195,38 @@ func newInstallCmd(t *target) *cobra.Command {
 	f.BoolVar(&wait, "wait", false, "Block until every root is Ready, up to --timeout per component.")
 	f.DurationVar(&timeout, "timeout", 30*time.Minute, "How long --wait waits for each component.")
 	f.BoolVar(&dryRun, "dry-run", false, "Validate the bundles and print the install order; touch no cluster.")
+	cred.flags(cmd, "for a private registry artifact, also minted as the source's pull secret")
+	return cmd
+}
+
+func newPublishCmd() *cobra.Command {
+	var (
+		opts componentcore.PublishOptions
+		cred creds
+	)
+	cmd := &cobra.Command{
+		Use:   "publish <dir>",
+		Short: "Publish a component bundle to its registry repository, tagged with its revision.",
+		Long: "Push the bundle in dir -- its flux/ tree plus component.yaml, stamped with the " +
+			"repository, source and revision it is published as -- as a Flux artifact tagged " +
+			"with the revision (a full commit SHA), and print its digest. The platform's " +
+			"publish-component workflow runs this and then signs the digest with cosign; " +
+			"`component install` only accepts registry artifacts signed that way.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.Creds = cred.resolve()
+			res, err := componentcore.Publish(cmd.Context(), registry.Client{}, args[0], opts)
+			if err != nil {
+				return render.Fail(err)
+			}
+			return render.JSON(res)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&opts.Repository, "repository", "", "Registry repository, e.g. ghcr.io/dantofa/auth (default: the manifest's spec.source.oci).")
+	f.StringVar(&opts.Revision, "revision", "", "Commit SHA to publish as, also the tag (default: the manifest's spec.source.revision).")
+	f.StringVar(&opts.SourceURL, "source-url", "", "Repository URL to record (default: the manifest's spec.source.url).")
+	cred.flags(cmd, "to push with")
 	return cmd
 }
 

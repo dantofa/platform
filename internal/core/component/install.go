@@ -34,6 +34,8 @@ type Cluster interface {
 	fluxcore.Engine
 	fluxcore.Applier
 	fluxcore.OCISourceReconciler
+	// SourceSecretStore mints a registry source's pull secret (--token).
+	fluxcore.SourceSecretStore
 	// ClusterVars returns the cluster-vars ConfigMap's data; found is false when
 	// the cluster was never bootstrapped.
 	ClusterVars(ctx context.Context) (vars map[string]string, found bool, err error)
@@ -73,16 +75,26 @@ type InstallOptions struct {
 	// Wait blocks until every root is Ready, up to Timeout.
 	Wait    bool
 	Timeout time.Duration
+	// Registry resolves a published component's tag to its digest on DOKS. Nil
+	// installs from git there, as if no bundle set spec.source.oci.
+	Registry Registry
+	// Creds authenticate registry reads. With a Password, a registry source
+	// also gets a pull secret minted from them; without, it pulls anonymously.
+	// Sources that are not a registry artifact ignore them, so one credential
+	// (e.g. $DCTL_REGISTRY_TOKEN in CI) can serve an install --all.
+	Creds Credentials
 }
 
 // InstallResult reports one installed component.
 type InstallResult struct {
-	Component  string   `json:"component"`
-	Revision   string   `json:"revision"`
-	SourceKind string   `json:"source_kind"`
-	Source     string   `json:"source"`
-	URL        string   `json:"url"`
-	Roots      []string `json:"roots"`
+	Component  string `json:"component"`
+	Revision   string `json:"revision"`
+	SourceKind string `json:"source_kind"`
+	Source     string `json:"source"`
+	URL        string `json:"url"`
+	// Digest is the registry artifact a registry source is pinned to.
+	Digest string   `json:"digest,omitempty"`
+	Roots  []string `json:"roots"`
 	// Settings names the settings written (values are not echoed).
 	Settings []string `json:"settings,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
@@ -98,9 +110,10 @@ var waitInterval = 5 * time.Second
 //     components), failing by name before anything is written;
 //  2. refuse to take over a root or source that belongs to something else;
 //  3. resolve the settings, keeping the values already installed;
-//  4. deliver the source per the cluster's type: on kind, push the bundle's
-//     flux/ tree to the kind registry (pub) and register an OCIRepository; on
-//     DOKS, a GitRepository pinned to the manifest's commit;
+//  4. deliver the source (see deliverSource): the registry artifact a bundle
+//     was read from; on kind, a push of the bundle's flux/ tree to the kind
+//     registry (pub); on DOKS, the signed registry artifact when the manifest
+//     names one, else a GitRepository pinned to the manifest's commit;
 //  5. apply the roots, labelled and annotated, then optionally wait for them.
 //
 // Idempotent: a re-run with the same inputs rewrites identical objects.
@@ -147,11 +160,11 @@ func Install(ctx context.Context, cl Cluster, pub Publisher, b Bundle, opts Inst
 		}
 	}
 
-	src, gitPaths, err := deliverSource(ctx, cl, pub, b, vars[fluxcore.VarClusterType])
+	src, gitPaths, err := deliverSource(ctx, cl, pub, b, vars[fluxcore.VarClusterType], opts)
 	if err != nil {
 		return res, err
 	}
-	res.SourceKind, res.Source, res.URL = src.Type.FluxKind(), src.Name, src.URL
+	res.SourceKind, res.Source, res.URL, res.Digest = src.Type.FluxKind(), src.Name, src.URL, src.Digest
 
 	deps := defaultDependsOn(m, installed)
 	annotations := map[string]string{AnnotationRevision: m.Spec.Source.Revision}
@@ -186,6 +199,9 @@ func Install(ctx context.Context, cl Cluster, pub Publisher, b Bundle, opts Inst
 			return res, fmt.Errorf("applying root %q: %w", r.Name, err)
 		}
 		res.Roots = append(res.Roots, r.Name)
+	}
+	if err := removeStaleSource(ctx, cl, name, src.Type); err != nil {
+		return res, err
 	}
 	for _, st := range installed[name] {
 		if !slices.ContainsFunc(m.Spec.Roots, func(r Root) bool { return r.Name == st.Name }) {
@@ -334,16 +350,52 @@ func ownerOf(label string) string {
 }
 
 // deliverSource registers the component's source and reports whether root paths
-// resolve inside the whole repository (git) rather than the bundle (OCI).
-func deliverSource(ctx context.Context, cl Cluster, pub Publisher, b Bundle, clusterType string) (fluxcore.SourceSpec, bool, error) {
+// resolve inside the whole repository (git) rather than the bundle (OCI):
+//
+//   - a bundle read from a registry installs from that artifact, on any cluster;
+//   - on kind, the bundle is pushed to the kind registry, so it works offline;
+//   - on DOKS, a manifest with spec.source.oci installs the signed artifact its
+//     revision was published as, else a GitRepository pinned to the revision.
+func deliverSource(ctx context.Context, cl Cluster, pub Publisher, b Bundle, clusterType string, opts InstallOptions) (fluxcore.SourceSpec, bool, error) {
 	m := b.Manifest
 	name := m.Metadata.Name
 	meta := func(s *fluxcore.SourceSpec) {
 		s.Labels = map[string]string{LabelComponent: name}
 		s.Annotations = map[string]string{AnnotationRevision: m.Spec.Source.Revision}
 	}
-	switch clusterType {
-	case fluxcore.ClusterTypeLocal:
+	if clusterType != fluxcore.ClusterTypeLocal && clusterType != fluxcore.ClusterTypeDOKS {
+		if clusterType == "" {
+			return fluxcore.SourceSpec{}, false, fmt.Errorf("the cluster does not record its type (%s in %s): "+
+				"it was bootstrapped before components were supported; re-run bootstrap with a current dctl",
+				fluxcore.VarClusterType, fluxcore.ClusterVarsName)
+		}
+		return fluxcore.SourceSpec{}, false, fmt.Errorf("unknown cluster type %q in %s", clusterType, fluxcore.ClusterVarsName)
+	}
+	registry := b.Remote
+	if registry == nil && clusterType == fluxcore.ClusterTypeDOKS && m.Spec.Source.OCI != "" && opts.Registry != nil {
+		ref, err := ParseReference(m.Spec.Source.OCI)
+		if err != nil {
+			return fluxcore.SourceSpec{}, false, err
+		}
+		if ref.Digest == "" {
+			if ref.Digest, err = resolveDigest(ctx, opts.Registry, ref.Repository, m.Spec.Source.Revision, opts.Creds); err != nil {
+				return fluxcore.SourceSpec{}, false, fmt.Errorf("component %q: %w", name, err)
+			}
+		}
+		registry = &ref
+	}
+	switch {
+	case registry != nil:
+		spec := fluxcore.SourceSpec{
+			Type: fluxcore.SourceOCI, Name: name, URL: registry.URL(), Digest: registry.Digest, Verify: signer(),
+			Token: opts.Creds.Password, Username: opts.Creds.Username,
+		}
+		meta(&spec)
+		if _, err := fluxcore.AddSource(ctx, cl, cl, spec); err != nil {
+			return spec, false, fmt.Errorf("component %q: %w", name, err)
+		}
+		return spec, false, nil
+	case clusterType == fluxcore.ClusterTypeLocal:
 		if pub == nil {
 			return fluxcore.SourceSpec{}, false, errors.New("this is a local cluster: publishing to its registry needs a publisher")
 		}
@@ -365,7 +417,7 @@ func deliverSource(ctx context.Context, cl Cluster, pub Publisher, b Bundle, clu
 			return spec, false, err
 		}
 		return spec, false, nil
-	case fluxcore.ClusterTypeDOKS:
+	default:
 		rev := m.Spec.Source.Revision
 		if !fluxcore.IsCommitSHA(rev) {
 			return fluxcore.SourceSpec{}, false, fmt.Errorf("component %q is at revision %q, which is not a commit "+
@@ -378,13 +430,23 @@ func deliverSource(ctx context.Context, cl Cluster, pub Publisher, b Bundle, clu
 			return spec, true, err
 		}
 		return spec, true, nil
-	case "":
-		return fluxcore.SourceSpec{}, false, fmt.Errorf("the cluster does not record its type (%s in %s): "+
-			"it was bootstrapped before components were supported; re-run bootstrap with a current dctl",
-			fluxcore.VarClusterType, fluxcore.ClusterVarsName)
-	default:
-		return fluxcore.SourceSpec{}, false, fmt.Errorf("unknown cluster type %q in %s", clusterType, fluxcore.ClusterVarsName)
 	}
+}
+
+// removeStaleSource deletes the component's source of the other kind, left
+// behind when its delivery changed (a DOKS component moving from git to its
+// registry artifact, or back). It runs once the roots point at the new source, so
+// nothing is reading it.
+func removeStaleSource(ctx context.Context, cl Cluster, name string, current fluxcore.SourceType) error {
+	stale := fluxcore.SourceGit
+	if current == fluxcore.SourceGit {
+		stale = fluxcore.SourceOCI
+	}
+	labels, found, err := cl.SourceLabels(ctx, stale, name)
+	if err != nil || !found || labels[LabelComponent] != name {
+		return err
+	}
+	return fluxcore.RemoveSource(ctx, cl, stale, name)
 }
 
 // defaultDependsOn is what a root depends on unless it says otherwise: the

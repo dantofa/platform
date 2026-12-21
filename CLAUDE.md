@@ -162,9 +162,23 @@ sits at `$DEVBOX_PACKAGES_DIR/<name>/`. `internal/core/component` validates the
 manifest, checks its requirements against the cluster (`platform_version` from
 cluster-vars -- never the running dctl's version, which may be newer -- plus the
 required layers and components), delivers the source by `cluster_type` (an OCI push to
-the kind registry stamped with the manifest's provenance on `local`; a `GitRepository`
-pinned to the manifest's commit on `doks`), and applies the roots. `source_kind` cannot
-choose the delivery: DOKS defaults to an OCI source too.
+the kind registry stamped with the manifest's provenance on `local`; on `doks`, the
+signed registry artifact when the manifest sets `spec.source.oci`, else a
+`GitRepository` pinned to the manifest's commit), and applies the roots. `source_kind`
+cannot choose the delivery: DOKS defaults to an OCI source too. An `oci://` install
+argument reads the manifest from the artifact itself and installs it on any cluster
+type.
+
+**Registry artifacts** are published by the reusable `publish-component.yml` (`dctl
+component publish`, then keyless cosign sign + verify), tagged with the commit SHA.
+Install resolves that tag to a digest at install time (so nothing commits the digest
+back) and writes an `OCIRepository` pinned by `ref.digest` whose `verify` matches the
+workflow's own OIDC identity (`component.SignerIssuer`/`SignerSubject`; a test keeps
+the workflow's verify step identical). Anyone can call the reusable workflow, so the
+signature proves how an artifact was built; write access to the registry repository
+plus the digest pin are what guard the content. Registry reads use
+go-containerregistry (`internal/clients/registry`); the push stays `flux push
+artifact`, so the layout is exactly Flux's.
 
 What is installed lives **on the Flux objects only** (the `dantofa.dev/component`
 label, `dantofa.dev/component-revision` and `-requires` annotations, and each root's
@@ -172,7 +186,9 @@ label, `dantofa.dev/component-revision` and `-requires` annotations, and each ro
 uninstall guard and settings retention read it from there. Settings retention is
 load-bearing: a re-install without `--set`/env must keep the installed values, or a
 routine re-run re-renders the component with defaults. The e2e is `just
-components-e2e` (fixtures in `test/components/`, run by the `local` workflow).
+components-e2e` (fixtures in `test/components/`, run by the `local` workflow, whose
+`publish-fixture` job runs `publish-component.yml` on fixture-a so the e2e can move it
+to the signed artifact via `$COMPONENT_OCI_REF`).
 
 ## The two-tier tooling rule (important)
 

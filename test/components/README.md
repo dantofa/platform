@@ -9,3 +9,8 @@ ConfigMap, so installing, substituting and pruning are all observable.
 revision in, the way a component's flake writes `self.rev`. `spec.source.path`
 places the bundle inside this repository, which is what a git (DOKS) install would
 need; on kind only the bundle's own `flux/` tree is published.
+
+The `local` workflow's `publish-fixture` job also publishes `fixture-a` through the
+reusable `publish-component.yml` to `ghcr.io/dantofa/component-fixture-a`, tagged with
+the PR's head commit. The e2e then re-installs it from that signed artifact (set
+`COMPONENT_OCI_REF` to `repository@sha256:…` to run that part locally).
