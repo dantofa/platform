@@ -154,8 +154,13 @@ jobs:
           cat > "$RUNNER_TEMP/dev.sh" <<'SCRIPT'
           #!/usr/bin/env bash
           set -euo pipefail
+          # bws run joins its arguments with spaces and hands the result to a
+          # shell, which would re-split it (`bash -c "just a b"` would run a
+          # bare `just`): quote each argument first so it survives intact.
+          # %q may emit bash-only $'...' quoting, so pin that shell to bash.
+          cmd=$(printf '%q ' devbox run -- "$@")
           exec nix develop github:dantofa/platform#api --command \
-            bws run --project-id "$BWS_PROJECT_ID" -- devbox run -- "$@"
+            bws run --shell bash --project-id "$BWS_PROJECT_ID" -- "$cmd"
           SCRIPT
           chmod +x "$RUNNER_TEMP/dev.sh"
 
@@ -183,6 +188,18 @@ jobs:
             echo "PR_NUMBER=${NUMBER}"
             echo "PR_HEAD_SHA=${HEAD_SHA}"
           } | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_ENV"
+
+      # Before any cluster exists: the wrapper must hand each argument through
+      # bws and devbox intact, or a multi-word deploy/verify silently runs a
+      # truncated command (#131).
+      - name: Check the wrapper keeps argument quoting
+        run: |
+          set -euo pipefail
+          got=$("$RUNNER_TEMP/dev.sh" bash -c 'printf "[%s]" "a b" c')
+          if [[ "$got" != *"[a b][c]" ]]; then
+            echo "::error::dev.sh split its arguments: got '${got}', want '[a b][c]'"
+            exit 1
+          fi
 
       - name: Create the cluster (or reuse it on a re-push)
         run: |
@@ -264,8 +281,13 @@ jobs:
           cat > "$RUNNER_TEMP/dev.sh" <<'SCRIPT'
           #!/usr/bin/env bash
           set -euo pipefail
+          # bws run joins its arguments with spaces and hands the result to a
+          # shell, which would re-split it (`bash -c "just a b"` would run a
+          # bare `just`): quote each argument first so it survives intact.
+          # %q may emit bash-only $'...' quoting, so pin that shell to bash.
+          cmd=$(printf '%q ' devbox run -- "$@")
           exec nix develop github:dantofa/platform#api --command \
-            bws run --project-id "$BWS_PROJECT_ID" -- devbox run -- "$@"
+            bws run --shell bash --project-id "$BWS_PROJECT_ID" -- "$cmd"
           SCRIPT
           chmod +x "$RUNNER_TEMP/dev.sh"
 
