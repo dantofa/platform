@@ -57,3 +57,14 @@ CVE-2026-114406
 # Renovate bumps the owning chart when the sidecar image ships a fixed certifi.
 # Tracked in ROADMAP.md.
 GHSA-6q48-6c7w-9gw2
+
+# grpc-gateway/v2 < 2.29.0 (HTTP method override bypasses method-based access
+# controls; GHSA-6gx8-r37x-4vw8, rescored CRITICAL 2026-12-21) -- a Go
+# dependency compiled into ten upstream images: cert-manager controller and
+# webhook, plugin-barman-cloud, external-secrets, alloy-operator, tempo,
+# kube-state-metrics, seaweedfs-operator, trivy-operator and trivy. No chart
+# bump can clear it until each project rebuilds against 2.29.0. Exploitation
+# needs a grpc-gateway HTTP endpoint fronted by a method-based access control,
+# which these controllers' cluster-internal endpoints don't rely on. Renovate
+# bumps the charts as fixed images ship. Tracked in ROADMAP.md.
+CVE-2026-37236
