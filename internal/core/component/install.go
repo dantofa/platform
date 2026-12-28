@@ -26,6 +26,9 @@ type RootState struct {
 	LastAppliedRevision string
 	Ready               bool
 	Message             string
+	// Deleting is set once the root has a deletion timestamp: Flux holds it
+	// (finalizer) while it prunes, so it is still listed but on its way out.
+	Deleting bool
 }
 
 // Cluster is the cluster-side surface components need. Satisfied by the kube
@@ -605,7 +608,10 @@ func Uninstall(ctx context.Context, cl Cluster, name string, opts UninstallOptio
 	}
 	var dependents []string
 	for other, rs := range installed {
-		if other != name && len(rs) > 0 && slices.Contains(requiresOf(rs[0]), name) {
+		// A dependent already being uninstalled no longer counts: its delete
+		// returns before Flux has pruned it, so `uninstall b && uninstall a`
+		// would otherwise be refused while b's root lingers.
+		if other != name && len(rs) > 0 && !rs[0].Deleting && slices.Contains(requiresOf(rs[0]), name) {
 			dependents = append(dependents, other)
 		}
 	}

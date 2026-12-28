@@ -112,6 +112,7 @@ func rootState(obj *unstructured.Unstructured) component.RootState {
 		Name:        obj.GetName(),
 		Labels:      obj.GetLabels(),
 		Annotations: obj.GetAnnotations(),
+		Deleting:    obj.GetDeletionTimestamp() != nil,
 	}
 	if sub, ok, _ := unstructured.NestedMap(obj.Object, "spec", "postBuild", "substitute"); ok {
 		st.Vars = make(map[string]string, len(sub))

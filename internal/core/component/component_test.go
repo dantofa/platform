@@ -596,6 +596,23 @@ func TestUninstallGuards(t *testing.T) {
 	}
 }
 
+// A dependent whose root Flux is still pruning (deletion timestamp set) must
+// not block uninstalling what it required.
+func TestUninstallIgnoresDependentBeingDeleted(t *testing.T) {
+	ctx := context.Background()
+	cl := newFakeCluster(fluxcore.ClusterTypeLocal)
+	installed(cl, "a", "rev1")
+	installed(cl, "b", "rev2", "a")
+	b := cl.roots["b"]
+	b.Deleting = true
+	cl.roots["b"] = b
+
+	res, err := Uninstall(ctx, cl, "a", UninstallOptions{Yes: true})
+	if err != nil || res.Action != "deleted" {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+}
+
 func writeBundle(t *testing.T, dir, name, rev string) {
 	t.Helper()
 	y := strings.NewReplacer("name: auth\n", "name: "+name+"\n", sha, rev).Replace(manifestYAML)
