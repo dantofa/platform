@@ -919,8 +919,130 @@ cluster-local-ca:
   echo "Trust it for every tool in this shell:"
   echo "  export SSL_CERT_FILE=$abs CURL_CA_BUNDLE=$abs REQUESTS_CA_BUNDLE=$abs NODE_EXTRA_CA_CERTS=$abs GIT_SSL_CAINFO=$abs"
   echo
-  echo "Browsers use their own store; import once with:"
-  echo "  certutil -d sql:\$HOME/.pki/nssdb -A -t 'C,,' -n dantofa-local -i $abs"
+  echo "Browsers use their own store; trust it there with: just cluster local trust"
+
+# Trust the local cluster's CA in the browsers on this machine, so the real
+# https://${BASE_DOMAIN} URL opens in your everyday Chrome / Chromium / Firefox with
+# no certificate flag and the browser's sandbox intact. `.dev` is on the HSTS preload
+# list, so a certificate error there cannot be clicked through and http:// is
+# upgraded: a trusted CA is the only way to browse the local cluster normally. The
+# CA is name-constrained to ${BASE_DOMAIN} (flux/local/ca/certificate.yaml), so
+# trusting it vouches for no other site. Exports the CA first (`cluster local ca`),
+# then installs it into every NSS database found; re-run after recreating the
+# cluster -- the new CA replaces the old one. Config: as `cluster local ca`, plus
+# ${BASE_DOMAIN:-local.dantofa.dev}.
+cluster-local-trust: cluster-local-ca
+  @{{quote(just_executable())}} --justfile {{quote(justfile())}} cluster-local-nssdb add
+
+# Remove what `cluster local trust` installed (and the unconstrained `dantofa-local`
+# entry older docs had you import by hand). Needs no cluster.
+cluster-local-untrust:
+  @{{quote(just_executable())}} --justfile {{quote(justfile())}} cluster-local-nssdb remove
+
+# The shared body of `cluster local trust` / `untrust` -- call those instead. Edits
+# the NSS databases browsers on Linux keep their trusted CAs in (they ignore the
+# system store that update-ca-certificates writes): Chrome/Chromium's per-user
+# ~/.pki/nssdb (created when missing), the snap Chromium's, and every Firefox profile
+# listed in profiles.ini for the plain, snap and flatpak installs. Each entry is
+# named `dantofa-local <base domain>` and replaced, never added beside, so clusters
+# for different base domains coexist while a recreated one replaces its
+# predecessor. On macOS it only prints the keychain command. Needs certutil (NSS
+# tools: in the cluster toolchain, or `apt install libnss3-tools`).
+[positional-arguments]
+cluster-local-nssdb action:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  action="$1"
+  case "$action" in
+    add | remove) ;;
+    *) echo "usage: cluster-local-nssdb add|remove" >&2; exit 2 ;;
+  esac
+  ca="${LOCAL_CA_FILE:-.local.pem}"
+  base="${BASE_DOMAIN:-local.dantofa.dev}"
+  nick="dantofa-local ${base}"
+  legacy="dantofa-local"
+  if [ "$action" = add ] && [ ! -s "$ca" ]; then
+    echo "no CA at $ca -- run: just cluster local ca" >&2
+    exit 1
+  fi
+  if [ "$(uname -s)" = Darwin ]; then
+    echo "macOS keeps browser trust in the keychain, which this recipe does not edit." >&2
+    if [ "$action" = add ]; then
+      echo "Trust the CA in your login keychain (Safari and Chrome read it) with:" >&2
+      echo "  security add-trusted-cert -r trustRoot -p ssl -k \"\$HOME/Library/Keychains/login.keychain-db\" $ca" >&2
+    else
+      echo "Remove it with:" >&2
+      echo "  security delete-certificate -c 'dantofa local development CA' \"\$HOME/Library/Keychains/login.keychain-db\"" >&2
+    fi
+    exit 0
+  fi
+  if ! command -v certutil >/dev/null; then
+    echo "certutil not found: it ships with NSS tools (nixpkgs#nssTools, or apt install libnss3-tools)" >&2
+    exit 1
+  fi
+  dbs=()
+  chrome="$HOME/.pki/nssdb"
+  if [ "$action" = add ] && [ ! -f "$chrome/cert9.db" ]; then
+    mkdir -p "$chrome"
+    certutil -N -d "sql:$chrome" --empty-password
+  fi
+  for d in "$chrome" "$HOME/snap/chromium/current/.pki/nssdb"; do
+    if [ -f "$d/cert9.db" ]; then dbs+=("$d"); fi
+  done
+  for root in "$HOME/.mozilla/firefox" "$HOME/snap/firefox/common/.mozilla/firefox" \
+      "$HOME/.var/app/org.mozilla.firefox/.mozilla/firefox"; do
+    [ -f "$root/profiles.ini" ] || continue
+    # Path= of each [ProfileN] section; relative to the root unless absolute.
+    while IFS= read -r path; do
+      case "$path" in /*) d="$path" ;; *) d="$root/$path" ;; esac
+      if [ -f "$d/cert9.db" ]; then
+        dbs+=("$d")
+      else
+        echo "skipping Firefox profile $d: no cert9.db (start Firefox with it once)" >&2
+      fi
+    done < <(awk '
+      { sub(/\r$/, "") }
+      /^\[/ { if (prof && path != "") print path; prof = ($0 ~ /^\[Profile[0-9]+\]$/); path = ""; next }
+      prof && /^Path=/ { path = substr($0, 6) }
+      END { if (prof && path != "") print path }' "$root/profiles.ini")
+  done
+  if [ "${#dbs[@]}" -eq 0 ]; then
+    echo "no browser certificate databases found; nothing to $action"
+    exit 0
+  fi
+  if pgrep -x firefox >/dev/null 2>&1 || pgrep -x firefox-bin >/dev/null 2>&1; then
+    echo "warning: Firefox is running and may write its certificate database back on exit;" >&2
+    echo "         quit it and re-run if the change does not stick." >&2
+  fi
+  changed=()
+  for d in "${dbs[@]}"; do
+    removed=0
+    for n in "$legacy" "$nick"; do
+      while certutil -d "sql:$d" -L -n "$n" >/dev/null 2>&1; do
+        certutil -d "sql:$d" -D -n "$n"
+        removed=1
+      done
+    done
+    if [ "$action" = add ]; then
+      certutil -d "sql:$d" -A -t 'C,,' -n "$nick" -i "$ca"
+      changed+=("$d")
+    elif [ "$removed" = 1 ]; then
+      changed+=("$d")
+    fi
+  done
+  if [ "${#changed[@]}" -eq 0 ]; then
+    echo "no '$nick' entry found; nothing removed"
+    exit 0
+  fi
+  if [ "$action" = add ]; then
+    echo "trusted '$nick' (TLS servers only) in:"
+  else
+    echo "removed '$nick' from:"
+  fi
+  printf '  %s\n' "${changed[@]}"
+  if [ "$action" = add ]; then
+    echo "Restart the browser, then open https://${base}/"
+  fi
 
 # --- DOKS (DigitalOcean) cluster lifecycle -------------------------------------
 #
@@ -1029,19 +1151,6 @@ cluster-doks-delete *args:
   dctl=(${DCTL:-nix run github:dantofa/platform#default --})
   echo "Deleting DOKS cluster '${cluster}' and its ingress DNS records..."
   "${dctl[@]}" digitalocean cluster delete "$cluster" {{args}}
-
-# Launch Chromium against the local cluster. The cluster publishes its ingress on
-# the host's real :80/:443 and ${BASE_DOMAIN} resolves to 127.0.0.1, so the real URL
-# just works — this recipe only adds what is still cluster-specific: trusting the
-# self-signed Traefik cert, and a fresh --user-data-dir so the flags apply even when
-# Chromium is already running. `*args` pass through (e.g. a URL to open). Assumes a
-# bootstrapped local cluster. Config: ${CHROMIUM:-chromium}.
-cluster-local-chromium *args:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  # shellcheck disable=SC2206
-  chromium=(${CHROMIUM:-chromium})
-  "${chromium[@]}" --ignore-certificate-errors --user-data-dir="$(mktemp -d)" {{args}}
 
 # Run Playwright against the local cluster. Nothing has to be injected into the
 # browser any more (the real URL resolves and connects on its own) — set
