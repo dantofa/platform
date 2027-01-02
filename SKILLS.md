@@ -607,7 +607,10 @@ path on `${base_domain}`) and the wildcard record already points at it.
 The local cluster runs its **own CA**. cert-manager mints a self-signed root
 (`local-ca`, in `flux/local/ca`) and issues Traefik's default cert from it with the
 real SANs — `local.dantofa.dev` and `*.local.dantofa.dev`. Unlike a stock Traefik
-cert, this one can actually be **verified** rather than only ignored.
+cert, this one can actually be **verified** rather than only ignored. The CA is
+**name-constrained** to `${base_domain}` and the names under it, so trusting it vouches
+for no other site — and, by the same token, a cert you issue from the `local-ca`
+ClusterIssuer for any other name (`localhost`, another domain) will not verify.
 
 Export the trust anchor once per cluster:
 
@@ -640,18 +643,41 @@ So: set the three env vars for the stacks that honour them, and pass the PEM
 explicitly in Python and wget. Either way there is **one anchor** — no per-tool
 trust configuration beyond naming the same file.
 
-**Plain `http://` still needs nothing at all.** Vanilla Ingresses (no `tls:` block)
-serve on the `web` (:80) entrypoint, so `http://${base_domain}/...` skips TLS
-entirely. Prefer it unless you are testing something TLS-specific.
+**Plain `http://` still needs nothing at all** — outside a browser. Vanilla Ingresses
+(no `tls:` block) serve on the `web` (:80) entrypoint, so `http://${base_domain}/...`
+skips TLS entirely from curl, a test client or a CLI. Prefer it there unless you are
+testing something TLS-specific.
 
-**Browsers are the exception.** Chromium uses its own NSS store and ignores all of
-the above. Either import the CA once:
+**Browsers: trust the CA once.** Browsers ignore all of the above (on Linux they keep
+their trusted CAs in their own NSS databases, not the system store), and `.dev` is on
+the **HSTS preload list**: a browser upgrades `http://` to `https://`, and a
+certificate error on a `.dev` name cannot be clicked through. So the durable fix is to
+trust the CA in the browser itself:
 
 ```
-certutil -d sql:$HOME/.pki/nssdb -A -t 'C,,' -n dantofa-local -i .local.pem
+just cluster local trust     # exports the CA, installs it into Chrome/Chromium + Firefox
+just cluster local untrust   # removes it again
 ```
 
-or keep using `--ignore-certificate-errors` / Playwright's `ignoreHTTPSErrors: true`.
+`trust` writes `~/.pki/nssdb` (Chrome / Chromium, created when missing), the snap
+Chromium's database, and every Firefox profile in `profiles.ini` (plain, snap and
+flatpak installs). The entry is named `dantofa-local <base domain>` and _replaced_ on
+each run, so re-run it after recreating the cluster. Quit Firefox first — it can write
+its database back on exit. Then restart the browser and open the real URL; its sandbox
+and certificate checks stay on. On macOS the recipe only prints the `security
+add-trusted-cert` command for the login keychain.
+
+No browser ships with the toolchain. The Nix Chromium it once carried cannot start on
+stock Ubuntu 24.04+: Ubuntu restricts unprivileged user namespaces to binaries with an
+AppArmor profile (`kernel.apparmor_restrict_unprivileged_userns = 1`), and a store
+path can never be the root-owned SUID helper Chromium falls back to, so it aborts
+rather than run unsandboxed. Use your system browser.
+
+If you cannot trust the CA (a shared machine, a locked-down profile), start a system
+Chrome/Chromium in a throwaway window instead —
+`google-chrome --ignore-certificate-errors --user-data-dir="$(mktemp -d)" https://${base_domain}/`
+(the fresh profile is what makes the flag apply while your usual Chrome is running).
+Playwright needs neither: set `ignoreHTTPSErrors: true`, or `NODE_EXTRA_CA_CERTS`.
 
 **Fallback — skipping verification.** If you have not exported the CA (or are in a
 throwaway shell), every stack has a skip-verify switch:
@@ -685,13 +711,11 @@ Thin — they add the cert flag and nothing else. Calling the tool directly is e
 fine:
 
 - `just cluster local curl https://${base_domain}/myapp` — curl with `--insecure`.
-- `just cluster local chromium https://${base_domain}/myapp` — Chromium with the cert
-  flag and a throwaway profile.
 - `just cluster local playwright test` — exports `BASE_URL`; set
   `baseURL: process.env.BASE_URL` and `ignoreHTTPSErrors: true` in your
   `playwright.config`, and pin `@playwright/test` to the flake's `playwright-driver`.
 
-Env knobs: `CHROMIUM`, `PLAYWRIGHT`.
+Env knobs: `PLAYWRIGHT`.
 
 **Caveat — in-cluster callers.** The DNS record answers `127.0.0.1` for everyone,
 including pods. A pod calling `https://${base_domain}/...` hits _its own_ loopback,

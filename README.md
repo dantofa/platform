@@ -50,7 +50,8 @@ just cluster debug                                     # snapshot cluster + Flux
 just cluster verify health|backup|restore|image-scan   # verify any cluster, whatever provisioned it
 just cluster local  create|bootstrap|verify|delete|test|list  # kind cluster lifecycle
 just cluster local  ca                                 # export the local TLS trust anchor
-just cluster local  chromium|playwright|curl [args]    # a browser/curl wired to the cluster ingress
+just cluster local  trust|untrust                      # trust it in this machine's browsers
+just cluster local  playwright|curl [args]             # Playwright/curl wired to the cluster ingress
 just cluster doks   create|bootstrap|connect|delete|list      # DOKS cluster lifecycle
 ```
 
@@ -85,8 +86,7 @@ e2e:
 ```
 
 Config comes from the environment (`DCTL`, `BASE_DOMAIN`, `TRIVYIGNORE_BASE` /
-`TRIVYIGNORE_LOCAL`, and for the browser recipes `CHROMIUM` / `PLAYWRIGHT` /
-`INGRESS_PORT`) with sane defaults.
+`TRIVYIGNORE_LOCAL`, and for the Playwright recipe `PLAYWRIGHT`) with sane defaults.
 
 ## Development
 

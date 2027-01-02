@@ -55,15 +55,20 @@
         pkgs.git
       ];
 
-      # Browser tooling for the cluster.just `local-chromium` / `local-playwright`
-      # recipes (a browser wired to the local ingress via --host-resolver-rules).
-      # Deliberately NOT in runtimeTools (dctl never shells out to these) — they live
-      # in the dev shell and the downstream cluster-toolchain only. Playwright also
-      # needs PLAYWRIGHT_BROWSERS_PATH pointed at playwright-driver.browsers (set in
-      # the dev-shell env and the devbox plugin) so it uses the Nix-provided browsers
+      # Browser tooling for the cluster.just `local-trust` / `local-playwright`
+      # recipes. Deliberately NOT in runtimeTools (dctl never shells out to these) —
+      # they live in the dev shell and the downstream cluster-toolchain only.
+      # nssTools is certutil, which `local-trust` uses to install the local CA into
+      # the host's own browsers. No interactive browser is shipped: Nix's Chromium
+      # cannot start its sandbox on stock Ubuntu (unprivileged user namespaces are
+      # AppArmor-restricted, and a store path is never a root-owned SUID helper), so
+      # the user's system browser, trusting the CA, is the supported path. Playwright
+      # passes --no-sandbox itself, so its browsers run; it needs
+      # PLAYWRIGHT_BROWSERS_PATH pointed at playwright-driver.browsers (set in the
+      # dev-shell env and the devbox plugin) so it uses the Nix-provided browsers
       # instead of downloading its own, which don't run on Nix.
       browserTools = pkgs: [
-        pkgs.chromium
+        pkgs.nssTools
         pkgs.nodejs
         pkgs.playwright-driver.browsers
       ];

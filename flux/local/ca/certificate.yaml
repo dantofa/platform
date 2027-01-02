@@ -17,6 +17,16 @@
 #
 # Long-lived (10y) on purpose: this is a throwaway per-cluster dev root that never
 # leaves the loopback, and a short duration would only mean re-exporting the anchor.
+#
+# Name-constrained to ${base_domain} (that name and every name under it), because
+# `just cluster local trust` installs it into the developer's everyday browsers and
+# its private key sits in a cluster Secret: unconstrained, anyone who can read that
+# Secret could mint a cert the browser accepts for any site. Firefox (NSS), Chrome
+# and the OpenSSL/Go stacks enforce constraints on a trust anchor, so a leaf for any
+# other name fails verification. Consequently the local-ca ClusterIssuer can only
+# usefully issue for ${base_domain} names -- not `localhost` or another domain.
+# Critical, as RFC 5280 requires of a name-constraints extension. The
+# ${base_domain} placeholder is why the local-ca reconcile root substitutes.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -28,6 +38,11 @@ spec:
   secretName: local-ca
   duration: 87600h # 10y
   renewBefore: 8760h # 1y
+  nameConstraints:
+    critical: true
+    permitted:
+      dnsDomains:
+        - ${base_domain}
   issuerRef:
     name: selfsigned
     kind: ClusterIssuer

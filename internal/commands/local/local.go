@@ -185,12 +185,14 @@ func newLocalBootstrapCmd() *cobra.Command {
 				// Local CA layer: a cert-manager-minted self-signed root plus the
 				// local-ca ClusterIssuer the ingress cert is issued from. Waits on
 				// cert-manager-config, which ships the `selfsigned` ClusterIssuer that
-				// mints the root (and the Certificate CRD itself). No ${...}
-				// placeholders, so it carries no substitution.
+				// mints the root (and the Certificate CRD itself). Substitutes
+				// ${base_domain}: the root is name-constrained to it, so trusting it
+				// in a browser cannot vouch for any other site.
 				{
-					Name:      fluxcore.LocalCARootName,
-					Path:      fluxcore.DefaultLocalCAPath,
-					DependsOn: []string{fluxcore.CertManagerConfigName},
+					Name:       fluxcore.LocalCARootName,
+					Path:       fluxcore.DefaultLocalCAPath,
+					DependsOn:  []string{fluxcore.CertManagerConfigName},
+					Substitute: true,
 				},
 				// Ingress layer: local Traefik on a NodePort Service that kind
 				// publishes to the host's real :80/:443 (no Cloudflare/tunnel, so no
