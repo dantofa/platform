@@ -36,6 +36,23 @@ spec:
       valuesKey: values.yaml
       optional: true
   values:
+    # A fallback vulnerability-DB source. The chart's only source is
+    # mirror.gcr.io. If that download fails, the built-in server exits,
+    # crash-loops, and fails this release. This happened once: the mirror served
+    # a manifest whose layer it had not synced (BLOB_UNKNOWN). The chart renders
+    # "<registry>/<repository>" into TRIVY_DB_REPOSITORY (the server) and into
+    # trivy.dbRepository (--db-repository on standalone scan jobs). Trivy reads
+    # both as a comma list and adds the schema tag itself. It moves to the next
+    # entry on BLOB_UNKNOWN or a temporary (429/5xx) error. The second entry
+    # therefore names its own registry. mirror.gcr.io stays first: it is the
+    # upstream default and avoids ghcr.io pull rate limits. A comma list breaks
+    # the operator's registry login, so do not combine it with
+    # trivy.dbRepositoryUsername/Password.
+    trivy:
+      dbRegistry: mirror.gcr.io
+      dbRepository: aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db
+      javaDbRegistry: mirror.gcr.io
+      javaDbRepository: aquasec/trivy-java-db,ghcr.io/aquasecurity/trivy-java-db
     operator:
       vulnerabilityScannerEnabled: true
       configAuditScannerEnabled: false
